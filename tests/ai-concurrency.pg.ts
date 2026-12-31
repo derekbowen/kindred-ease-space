@@ -337,7 +337,7 @@ try {
     _user_id: user,
     _feature: "seo_coach",
     _source: "seo_coach",
-    _model: "gpt-5-nano",
+    _model: "gpt-6-luna",
     _max_input_tokens: 1000,
     _max_output_tokens: 1200,
     _max_cost_micros: 3000,

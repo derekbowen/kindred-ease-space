@@ -30,7 +30,7 @@ Record as you go:
 2. **OpenAI side** (the backstop that does not depend on this code): the platform
    key was rotated after the plaintext exposure in Worker version `ffbde903`; its
    OpenAI project has a monthly budget limit and, if available, a model
-   allowlist of `gpt-5-nano` and `gpt-5-mini`.
+   allowlist of `gpt-6-luna` and `gpt-6.1-terra`.
 3. **Stripe test allowlist.** `STRIPE_TEST_WORKSPACE_IDS` (stripe-webhook
    function secret) is unset, or lists throwaway workspaces only.
 4. **One workspace per marketplace.** 000100 adds a UNIQUE (provider,
@@ -136,6 +136,10 @@ The Sharetribe template store (independent of the MVP journey; harmless to the
 live build, which never reads the bucket):
 
 - [ ] `20261001000100_template_downloads_bucket.sql` (PRIVATE `template-downloads` bucket, 50 MB zip limit; platform admins may list and upload, nobody else has any access — buyers get a signed URL from `template-download`. Verify: `select public from storage.buckets where id = 'template-downloads'` → `false`)
+
+The AI model replacement (OpenAI shut the previous models down on 2026-12-11):
+
+- [ ] `20261231000100_ai_model_replacement.sql` (ai_reserve and the spend table accept `gpt-6-luna` and `gpt-6.1-terra`; BEFORE the app build that sends them; five rows of `true`)
 
 Then run the combined post-migration verification in `supabase/rollback/README.md`.
 

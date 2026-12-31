@@ -23,7 +23,7 @@ import { AI_DEFAULT_MODEL, AI_REASONING_EFFORT, isAllowedModel, type AiModelId }
  *     exists;
  *   - max_output_tokens from the route table (limits.ts), which includes
  *     reasoning tokens;
- *   - store: false, reasoning.effort "minimal", and NO temperature / top_p
+ *   - store: false, reasoning.effort "none", and NO temperature / top_p
  *     (reasoning models reject sampling parameters);
  *   - text.format = { type: "json_schema", name, strict: true, schema } when
  *     the route expects structured data; the parsed value is then validated

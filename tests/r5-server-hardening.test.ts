@@ -179,12 +179,12 @@ try {
     }
     backend.reset();
     backend.rpc.check_rate_limit = () => true;
-    backend.openai = () => Response.json({ id: "gpt-5-nano", object: "model", created: 0, owned_by: "openai" });
+    backend.openai = () => Response.json({ id: "gpt-6-luna", object: "model", created: 0, owned_by: "openai" });
     {
       const r = await runKeyTest(WS);
       t("under the limit: the key is read and tested with one zero-token call", r.ok === true && backend.rpcHits("tenant_get_workspace_secret").length === 1 && backend.providerHits().length === 1, JSON.stringify(r));
       t("…the throttle is checked BEFORE the key is read", backend.rpcAt("check_rate_limit") < backend.rpcAt("tenant_get_workspace_secret"));
-      t("…and the one call is models.retrieve, never a generation", backend.providerHits()[0]?.name === "/v1/models/gpt-5-nano" && backend.providerHits()[0]?.method === "GET");
+      t("…and the one call is models.retrieve, never a generation", backend.providerHits()[0]?.name === "/v1/models/gpt-6-luna" && backend.providerHits()[0]?.method === "GET");
     }
     backend.reset();
     backend.rpc.check_rate_limit = () => ({ status: 500, body: { message: "rate table exploded" } });
@@ -200,7 +200,7 @@ try {
     backend.reset();
     let n = 0;
     backend.rpc.check_rate_limit = (a: any) => ++n <= a._max;
-    backend.openai = () => Response.json({ id: "gpt-5-nano", object: "model", created: 0, owned_by: "openai" });
+    backend.openai = () => Response.json({ id: "gpt-6-luna", object: "model", created: 0, owned_by: "openai" });
     const results = [];
     for (let i = 0; i < 6; i++) results.push(await runKeyTest(WS));
     t(
