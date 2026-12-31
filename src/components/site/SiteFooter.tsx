@@ -104,7 +104,10 @@ export function SiteFooter() {
       </div>
 
       <div className="border-t border-border">
-        <div className="max-w-6xl mx-auto px-6 py-5 text-xs text-muted-foreground flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+        {/* pb-24: room below the last row for the fixed "Chat with us"
+            button (src/components/ChatWidget.tsx), which otherwise covers
+            these links on laptop-width screens. */}
+        <div className="max-w-6xl mx-auto px-6 pt-5 pb-24 text-xs text-muted-foreground flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
           <div>
             <div>
               © {new Date().getFullYear()} 10000 Solutions LLC. {t("footer.rights")}
