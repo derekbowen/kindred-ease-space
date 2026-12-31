@@ -106,6 +106,28 @@ async function must<T>(
   return data;
 }
 
+const idOf = (ref: unknown): string | null =>
+  typeof ref === "string" ? ref : ((ref as { id?: string } | null | undefined)?.id ?? null);
+
+/**
+ * The next two read a field from where the 2024-06-20 API has it, or from where
+ * 2025-03-31 moved it. An event arrives in its ENDPOINT's version, which is set
+ * in Stripe; the version this code pins covers only what it fetches itself.
+ */
+function subscriptionIdOf(invoice: Stripe.Invoice): string | null {
+  const moved = (
+    invoice as unknown as { parent?: { subscription_details?: { subscription?: unknown } | null } }
+  ).parent?.subscription_details?.subscription;
+  return idOf(invoice.subscription) ?? idOf(moved);
+}
+function periodEndOf(sub: Stripe.Subscription): number | null {
+  if (typeof sub.current_period_end === "number") return sub.current_period_end;
+  const ends = sub.items.data
+    .map((item) => (item as unknown as { current_period_end?: unknown }).current_period_end)
+    .filter((end): end is number => typeof end === "number");
+  return ends.length > 0 ? Math.max(...ends) : null;
+}
+
 /**
  * Which workspace a charge belongs to.
  *
@@ -124,16 +146,20 @@ async function workspaceForCharge(
   stripe: Stripe,
   charge: Stripe.Charge,
 ): Promise<string | null> {
-  const invoiceId =
-    typeof charge.invoice === "string" ? charge.invoice : (charge.invoice?.id ?? null);
+  let invoiceId = idOf(charge.invoice);
+  if (charge.invoice === undefined) {
+    // Newer event versions leave the field out; the version pinned here has it.
+    try {
+      invoiceId = idOf((await stripe.charges.retrieve(charge.id)).invoice);
+    } catch (e) {
+      console.error(`[stripe-webhook] charge lookup failed for ${charge.id}`, e);
+    }
+  }
   if (invoiceId) {
     let subId: string | null = null;
     try {
       const invoice = await stripe.invoices.retrieve(invoiceId);
-      subId =
-        typeof invoice.subscription === "string"
-          ? invoice.subscription
-          : (invoice.subscription?.id ?? null);
+      subId = subscriptionIdOf(invoice);
     } catch (e) {
       console.error(`[stripe-webhook] invoice lookup failed for charge ${charge.id}`, e);
     }
@@ -368,7 +394,7 @@ async function paidThrough(
   eventCreated: number,
 ): Promise<string | null> {
   // Can be absent on some subscription states; new Date(NaN) would throw.
-  const periodEnd = typeof sub.current_period_end === "number" ? sub.current_period_end : null;
+  const periodEnd = periodEndOf(sub);
   if (standing(sub.status) === 2) return periodEnd === null ? null : isoDate(periodEnd);
 
   const notAfter = (limit: number) => Math.min(periodEnd ?? limit, limit);
@@ -691,6 +717,7 @@ Deno.serve(async (req) => {
         const amount = sub.items.data[0]?.price.unit_amount ?? null;
         const { tier, source } = await currentPlan(stripe, sub);
         const includedPages = pagesForTier(tier);
+        const periodEnd = periodEndOf(sub);
 
         await must(
           "subscription row",
@@ -701,12 +728,13 @@ Deno.serve(async (req) => {
               stripe_price_id: priceId,
               plan_tier: tier,
               status: sub.status,
-              current_period_end:
-                typeof sub.current_period_end === "number" ? isoDate(sub.current_period_end) : null,
+              current_period_end: periodEnd === null ? null : isoDate(periodEnd),
               // Stripe can express "ends with this period" either way.
               cancel_at_period_end:
                 sub.cancel_at_period_end ||
-                (typeof sub.cancel_at === "number" && sub.cancel_at <= sub.current_period_end),
+                (typeof sub.cancel_at === "number" &&
+                  periodEnd !== null &&
+                  sub.cancel_at <= periodEnd),
             },
             { onConflict: "stripe_subscription_id" },
           ),
@@ -762,7 +790,7 @@ Deno.serve(async (req) => {
       }
       case "invoice.paid": {
         const inv = event.data.object as Stripe.Invoice;
-        const subId = inv.subscription as string | null;
+        const subId = subscriptionIdOf(inv);
         if (!subId) break;
 
         // Resolve the workspace from our local row, falling back to Stripe when
@@ -828,7 +856,7 @@ Deno.serve(async (req) => {
       }
       case "invoice.payment_failed": {
         const inv = event.data.object as Stripe.Invoice;
-        const subId = inv.subscription as string | null;
+        const subId = subscriptionIdOf(inv);
         if (!subId) break;
         const sub = await must(
           "subscription lookup",

@@ -28,8 +28,16 @@ class FakeStripe {
     },
   };
   prices = { retrieve: async (id: string) => ({ id, metadata: {} }) };
-  charges = { retrieve: async (id: string) => ({ id, customer: "cus_1", invoice: null }) };
-  invoices = { retrieve: async (id: string) => ({ id, subscription: null }) };
+  charges = {
+    retrieve: async (id: string) => ({
+      id,
+      customer: "cus_1",
+      invoice: id === "ch_linked" ? "in_linked" : null,
+    }),
+  };
+  invoices = {
+    retrieve: async (id: string) => ({ id, subscription: id === "in_linked" ? "sub_a" : null }),
+  };
 }
 
 plugin({
@@ -544,6 +552,74 @@ console.log("\n=== an old subscription cannot override the current one ===");
       ws(),
     );
   }
+}
+
+console.log("\n=== events in Stripe's current format ===");
+{
+  // Since 2025-03-31 an invoice names its subscription under `parent`, a
+  // subscription's period is on its items, and a charge has no `invoice`. The
+  // endpoint's own version decides the format, whatever this code asks for.
+  const newInvoice = (over = {}) => ({
+    id: "in_new",
+    object: "invoice",
+    billing_reason: "subscription_create",
+    parent: { type: "subscription_details", subscription_details: { subscription: "sub_a" } },
+    ...over,
+  });
+  const inNewFormat = (sub: any) => {
+    const { current_period_start, current_period_end, ...rest } = structuredClone(sub);
+    Object.assign(rest.items.data[0], { current_period_start, current_period_end });
+    return rest;
+  };
+
+  reset({}, ["billing_suspended"]);
+  live.sub_a = subscription("sub_a", "growth");
+  ws().subscription_status = "active";
+  ws().page_limit_base = 500;
+  await send("invoice.paid", newInvoice());
+  t(
+    "a paid invoice grants the monthly AI allowance",
+    db.rows("credit_grants")[0]?._amount === 2500,
+    db.rows("credit_grants"),
+  );
+  t("a paid invoice restores suspended pages", pagesWith("published") === 1);
+
+  reset({ subscription_status: "active" });
+  db.rows("subscriptions").push({ workspace_id: WS, stripe_subscription_id: "sub_a" });
+  await send("invoice.payment_failed", newInvoice({ attempt_count: 1 }));
+  t(
+    "a failed payment is recorded for the workspace",
+    db.rows("billing_events").some((e) => e.event_type === "payment_failed"),
+    db.rows("billing_events"),
+  );
+
+  reset();
+  const sub = inNewFormat(subscription("sub_a", "growth", { cancel_at: NOW + 30 * DAY }));
+  await updated(sub);
+  t("the paid-until date is kept", ws().current_period_end === iso(NOW + 30 * DAY), ws());
+  t(
+    "a plan set to end with its period is marked as ending",
+    db.rows("subscriptions")[0]?.cancel_at_period_end === true,
+    db.rows("subscriptions"),
+  );
+
+  reset();
+  db.tables.stripe_customers = [];
+  db.rows("subscriptions").push({ workspace_id: WS, stripe_subscription_id: "sub_a" });
+  await send("charge.refunded", {
+    id: "ch_linked",
+    customer: null,
+    amount: 5900,
+    amount_refunded: 5900,
+    currency: "usd",
+  });
+  t(
+    "a refund is traced to its workspace",
+    db
+      .rows("billing_events")
+      .some((e) => e.event_type === "charge_refunded" && e.workspace_id === WS),
+    db.rows("billing_events"),
+  );
 }
 
 console.log("\n=== a free grant outlives the subscription ===");
