@@ -142,7 +142,7 @@ function EntitlementGrantsPage() {
     if (!noExpiry && !expiresOn) return toast.error("Set an expiry date, or tick “No expiration”");
     setBusy(true);
     try {
-      await doGrant({
+      const { restoredPages } = await doGrant({
         data: {
           workspaceId: selected,
           grantType,
@@ -154,7 +154,12 @@ function EntitlementGrantsPage() {
           reason: reason.trim(),
         },
       });
-      toast.success(`Granted ${pages} pages`);
+      toast.success(
+        `Granted ${pages} pages` +
+          (restoredPages ? ` and put ${restoredPages} suspended pages back online` : ""),
+      );
+      if (restoredPages === null)
+        toast.warning("Access was granted, but suspended pages could not be put back online.");
       setReason("");
       await refresh(selected);
     } catch (e) {

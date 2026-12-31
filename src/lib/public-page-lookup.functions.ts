@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { getRequestIP, setResponseHeaders } from "@tanstack/react-start/server";
+import { mayServePublicly } from "@/lib/serving-gate.server";
 
 const sb = () => supabaseAdmin as any;
 
@@ -63,6 +64,10 @@ export const lookupPageByHostname = createServerFn({ method: "POST" })
       .eq("verified", true)
       .maybeSingle();
     if (!domain) return { ok: false as const, error: "domain_not_found" };
+    // Same answer as a missing page: why it is gone is not public.
+    if (!(await mayServePublicly(domain.workspace_id, "lookupPageByHostname"))) {
+      return { ok: false as const, error: "page_not_found" };
+    }
 
     const { data: tenantPage } = await sb()
       .from("tenant_pages")
