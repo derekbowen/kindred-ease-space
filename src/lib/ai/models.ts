@@ -4,17 +4,17 @@
  * a model name. Pure and client-safe (no I/O, no secrets) so a picker can show
  * tier labels, but the mapping from tier to model happens on the server only.
  *
- *   standard → gpt-5-nano   the default for every AI route
- *   premium  → gpt-5-mini   an explicit, optional choice where a UI offers a
- *                           quality choice (page generation). Never automatic:
- *                           nothing escalates a request to premium on its own.
+ *   standard → gpt-6-luna      the default for every AI route
+ *   premium  → gpt-6.1-terra   an explicit, optional choice where a UI offers a
+ *                              quality choice (page generation). Never automatic:
+ *                              nothing escalates a request to premium on its own.
  *
  * The database enforces the same allowlist (ai_spend_reservations CHECK and
- * ai_reserve, migration 20260925000800), so a model outside this list cannot
+ * ai_reserve, migration 20261231000100), so a model outside this list cannot
  * even be reserved for.
  */
 
-export const AI_MODELS = ["gpt-5-nano", "gpt-5-mini"] as const;
+export const AI_MODELS = ["gpt-6-luna", "gpt-6.1-terra"] as const;
 export type AiModelId = (typeof AI_MODELS)[number];
 
 export const AI_QUALITY_TIERS = ["standard", "premium"] as const;
@@ -23,21 +23,20 @@ export type AiQualityTier = (typeof AI_QUALITY_TIERS)[number];
 export const AI_DEFAULT_TIER: AiQualityTier = "standard";
 
 const TIER_MODEL: Readonly<Record<AiQualityTier, AiModelId>> = Object.freeze({
-  standard: "gpt-5-nano",
-  premium: "gpt-5-mini",
+  standard: "gpt-6-luna",
+  premium: "gpt-6.1-terra",
 });
 
 export const AI_DEFAULT_MODEL: AiModelId = TIER_MODEL.standard;
 
 /**
- * The lowest reasoning effort OpenAI documents for the GPT-5 family
- * ("Reasoning.effort supports: minimal, low, medium, and high" — model page
- * for gpt-5; gpt-5-mini and gpt-5-nano share it). Reasoning tokens still count
- * toward max_output_tokens and are billed as output, so every limit below is
- * sized with that in mind. Sampling parameters (temperature, top_p) are never
+ * The lowest reasoning effort both models accept: none, low, medium, high,
+ * xhigh or max (their model pages, read 2026-12-31). GPT-5's "minimal" is gone.
+ * Reasoning tokens would count toward max_output_tokens and be billed as output,
+ * so every limit is sized with that in mind. Sampling parameters (temperature, top_p) are never
  * sent: reasoning models reject them.
  */
-export const AI_REASONING_EFFORT = "minimal" as const;
+export const AI_REASONING_EFFORT = "none" as const;
 
 export function isAllowedModel(value: unknown): value is AiModelId {
   return typeof value === "string" && (AI_MODELS as readonly string[]).includes(value);

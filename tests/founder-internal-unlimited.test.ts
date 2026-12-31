@@ -281,7 +281,7 @@ try {
           _user_id: uid,
           _feature: "page_generation",
           _source: "quick_page",
-          _model: "gpt-5-nano",
+          _model: "gpt-6-luna",
           _max_input_tokens: 1000,
           _max_output_tokens: 6000,
           _max_cost_micros: 3000,

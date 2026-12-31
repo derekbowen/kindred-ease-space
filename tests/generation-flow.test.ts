@@ -146,7 +146,7 @@ function okResponse(usage: { input: number; output: number } | null = { input: 8
       object: "response",
       created_at: 1,
       status: "completed",
-      model: "gpt-5-nano-2025-08-07",
+      model: "gpt-6-luna-2025-08-07",
       output: [
         {
           type: "message",
@@ -342,7 +342,7 @@ try {
     const hold = rpcHits("ai_reserve")[0]?.body;
     t(
       "the hold is for page generation on the standard model, by this user, billed to the workspace's own key",
-      hold?._feature === "page_generation" && hold?._model === "gpt-5-nano" && hold?._user_id === USER && hold?._billing_class === "byok" && hold?._source === "quick_page",
+      hold?._feature === "page_generation" && hold?._model === "gpt-6-luna" && hold?._user_id === USER && hold?._billing_class === "byok" && hold?._source === "quick_page",
       JSON.stringify(hold),
     );
     t(
@@ -350,7 +350,7 @@ try {
       providerHits().length === 1 &&
         providerHits()[0]!.name === "/v1/responses" &&
         providerHits()[0]!.headers.get("authorization") === "Bearer sk-byok-test" &&
-        providerHits()[0]!.body?.model === "gpt-5-nano",
+        providerHits()[0]!.body?.model === "gpt-6-luna",
     );
     t("nothing is released", rpcHits("release_generation_slot").length === 0 && rpcHits("ai_release").length === 0);
     t(
@@ -364,8 +364,8 @@ try {
   {
     const r = await quick({ quality: "premium" });
     t(
-      "premium: the hold and the request are for gpt-5-mini",
-      r.ok !== null && rpcHits("ai_reserve")[0]?.body?._model === "gpt-5-mini" && providerHits()[0]?.body?.model === "gpt-5-mini",
+      "premium: the hold and the request are for gpt-6.1-terra",
+      r.ok !== null && rpcHits("ai_reserve")[0]?.body?._model === "gpt-6.1-terra" && providerHits()[0]?.body?.model === "gpt-6.1-terra",
       errMsg(r.err),
     );
   }
@@ -652,9 +652,9 @@ try {
     );
   }
   {
-    batchReset({}, "gpt-5-mini");
+    batchReset({}, "gpt-6.1-terra");
     await runItem(WS, USER, ITEM);
-    t("a premium job holds and calls gpt-5-mini", rpcHits("ai_reserve")[0]?.body?._model === "gpt-5-mini" && providerHits()[0]?.body?.model === "gpt-5-mini");
+    t("a premium job holds and calls gpt-6.1-terra", rpcHits("ai_reserve")[0]?.body?._model === "gpt-6.1-terra" && providerHits()[0]?.body?.model === "gpt-6.1-terra");
   }
   {
     batchReset({}, "google/gemini-3-flash-preview");
@@ -894,12 +894,12 @@ try {
     t(
       "createQuickPage's strict schema: a tier only — a model, a provider or an unknown tier is refused",
       QuickPageInputSchema.safeParse({ ...base, quality: "premium" }).success &&
-        !QuickPageInputSchema.safeParse({ ...base, quality: "gpt-5-mini" }).success &&
-        !QuickPageInputSchema.safeParse({ ...base, model: "gpt-5-mini" }).success &&
+        !QuickPageInputSchema.safeParse({ ...base, quality: "gpt-6.1-terra" }).success &&
+        !QuickPageInputSchema.safeParse({ ...base, model: "gpt-6.1-terra" }).success &&
         !QuickPageInputSchema.safeParse({ ...base, provider: "openai" }).success &&
         !QuickPageInputSchema.safeParse({ ...base, quality: "gemini-3.1-pro" }).success,
     );
-    for (const [quality, model] of [["standard", "gpt-5-nano"], ["premium", "gpt-5-mini"], [undefined, "gpt-5-nano"]] as const) {
+    for (const [quality, model] of [["standard", "gpt-6-luna"], ["premium", "gpt-6.1-terra"], [undefined, "gpt-6-luna"]] as const) {
       reset();
       const r = await quick(quality ? { quality } : {});
       const hold = rpcHits("ai_reserve")[0]?.body;
@@ -914,8 +914,8 @@ try {
     t(
       "startGenerationJob's strict schema: a tier only",
       !!StartGenerationJobInputSchema.parse({ workspaceId: WS, targetKeys: ["city:austin|tx"], quality: "premium" }) &&
-        !StartGenerationJobInputSchema.safeParse({ workspaceId: WS, targetKeys: ["city:austin|tx"], model: "gpt-5-mini" }).success &&
-        !StartGenerationJobInputSchema.safeParse({ workspaceId: WS, targetKeys: ["city:austin|tx"], quality: "gpt-5-mini" }).success,
+        !StartGenerationJobInputSchema.safeParse({ workspaceId: WS, targetKeys: ["city:austin|tx"], model: "gpt-6.1-terra" }).success &&
+        !StartGenerationJobInputSchema.safeParse({ workspaceId: WS, targetKeys: ["city:austin|tx"], quality: "gpt-6.1-terra" }).success,
     );
     reset();
     pageBuilderStub.cities = [{ city: "Austin", state: "TX", listingCount: 5, hasPage: false }];
@@ -950,15 +950,15 @@ try {
     const data = StartGenerationJobInputSchema.parse({ workspaceId: WS, targetKeys: ["city:austin|tx"], quality: "premium" });
     const started = await startJob(data, USER);
     t(
-      "batch start: the job row stores the model the SERVER resolved from 'premium' (gpt-5-mini), requested by this user",
-      (jobRow as any)?.model === "gpt-5-mini" && (jobRow as any)?.requested_by === USER && (started.job as any)?.model === "gpt-5-mini",
+      "batch start: the job row stores the model the SERVER resolved from 'premium' (gpt-6.1-terra), requested by this user",
+      (jobRow as any)?.model === "gpt-6.1-terra" && (jobRow as any)?.requested_by === USER && (started.job as any)?.model === "gpt-6.1-terra",
       JSON.stringify(jobRow),
     );
     await runItem(WS, USER, ITEM);
     const hold = rpcHits("ai_reserve")[0]?.body;
     t(
-      "…the item runs on the job's model: the hold and the request OpenAI received are gpt-5-mini",
-      hold?._model === "gpt-5-mini" && providerHits().length === 1 && providerHits()[0]?.body?.model === "gpt-5-mini" && (itemRow as any)?.status === "done",
+      "…the item runs on the job's model: the hold and the request OpenAI received are gpt-6.1-terra",
+      hold?._model === "gpt-6.1-terra" && providerHits().length === 1 && providerHits()[0]?.body?.model === "gpt-6.1-terra" && (itemRow as any)?.status === "done",
       JSON.stringify({ hold: hold?._model, sent: providerHits()[0]?.body?.model, item: (itemRow as any)?.status }),
     );
   }

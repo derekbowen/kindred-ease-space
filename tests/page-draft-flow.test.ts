@@ -60,7 +60,7 @@ function okResponse(page: Record<string, unknown>) {
     object: "response",
     created_at: 1,
     status: "completed",
-    model: "gpt-5-nano-2025-08-07",
+    model: "gpt-6-luna-2025-08-07",
     output: [
       {
         type: "message",
@@ -901,7 +901,7 @@ try {
     await draft({ tier: "premium" });
     t(
       "premium maps to the server's premium model",
-      openaiCalls[0]?.model === "gpt-5-mini",
+      openaiCalls[0]?.model === "gpt-6.1-terra",
       String(openaiCalls[0]?.model),
     );
   }

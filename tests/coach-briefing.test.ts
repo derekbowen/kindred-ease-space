@@ -112,7 +112,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   await new Promise((r) => setTimeout(r, aiDelayMs));
   const body = JSON.parse(String(init?.body ?? "{}"));
   lastAiInput = typeof body.input === "string" ? body.input : JSON.stringify(body.input ?? "");
-  if (body.model !== "gpt-5-nano" || body.max_output_tokens !== 1000 || body.text?.format?.strict !== true) {
+  if (body.model !== "gpt-6-luna" || body.max_output_tokens !== 1000 || body.text?.format?.strict !== true) {
     return new Response(JSON.stringify({ error: { message: "unexpected request" } }), { status: 400 });
   }
   return Response.json({
@@ -120,7 +120,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     object: "response",
     created_at: 1,
     status: "completed",
-    model: "gpt-5-nano-2025-08-07",
+    model: "gpt-6-luna-2025-08-07",
     output: [
       {
         type: "message",
@@ -313,7 +313,7 @@ try {
     const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
     const rid = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
     await db.query(
-      `SELECT public.ai_reserve(_workspace_id => $1, _request_id => $2, _user_id => NULL, _feature => 'daily_briefing', _source => 'daily_briefing', _model => 'gpt-5-nano', _max_input_tokens => 3000, _max_output_tokens => 1000, _max_cost_micros => 600, _max_credits => 0, _billing_class => 'system')`,
+      `SELECT public.ai_reserve(_workspace_id => $1, _request_id => $2, _user_id => NULL, _feature => 'daily_briefing', _source => 'daily_briefing', _model => 'gpt-6-luna', _max_input_tokens => 3000, _max_output_tokens => 1000, _max_cost_micros => 600, _max_credits => 0, _billing_class => 'system')`,
       [WS, rid],
     );
     await db.query("SELECT public.ai_mark_called($1, $2)", [WS, rid]);

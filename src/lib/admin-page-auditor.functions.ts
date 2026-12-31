@@ -93,7 +93,7 @@ export const PAGE_AUDITOR_UNAVAILABLE_MESSAGE =
 
 /**
  * Audit one page through the one spend flow (route page_audit: 1500 output
- * tokens, 60 s, gpt-5-nano, Structured Outputs). Membership first, then the
+ * tokens, 60 s, gpt-6-luna, Structured Outputs). Membership first, then the
  * availability gate (internal workspaces only), then the page is found
  * BEFORE anything is reserved, so an unknown URL costs nothing. Every
  * refusal and failure is { ok: false, error } with a fixed customer

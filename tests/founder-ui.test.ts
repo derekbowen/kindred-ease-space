@@ -101,7 +101,7 @@ t(
 const labels = modelOptions(platform).map((o) => o.label);
 t(
   "options name the real models",
-  labels.join("|") === "GPT-5 nano (Standard)|GPT-5 mini (Premium)",
+  labels.join("|") === "GPT-6 Luna (Standard)|GPT-6.1 Terra (Premium)",
   labels.join("|"),
 );
 t(

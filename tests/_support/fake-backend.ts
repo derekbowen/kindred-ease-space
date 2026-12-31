@@ -39,7 +39,7 @@ export function responseBody(
     object: "response",
     created_at: 1,
     status: opts.status ?? "completed",
-    model: "gpt-5-nano-2025-08-07",
+    model: "gpt-6-luna-2025-08-07",
     output: [
       {
         type: "message",

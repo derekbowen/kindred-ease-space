@@ -19,7 +19,7 @@ import { AI_MESSAGES, customerMessage } from "@/lib/ai/customer-error";
  * (the Quick Page Builder and the batch "Generate Content" page).
  *
  * Built from the single model allowlist (src/lib/ai/models.ts: standard →
- * gpt-5-nano, premium → gpt-5-mini) and the workspace's actual key situation,
+ * gpt-6-luna, premium → gpt-6.1-terra) and the workspace's actual key situation,
  * the same precedence resolveAiKey uses when it runs a call:
  *   1. the workspace's own OpenAI key (BYOK, workspace secret) → source "byok"
  *      — the platform kill switch does not apply to it;
@@ -86,8 +86,8 @@ export const AI_MODELS_UNAVAILABLE_MESSAGE =
 
 /** The display name OpenAI gives each allowlisted model. */
 const MODEL_LABEL: Readonly<Record<AiModelId, string>> = Object.freeze({
-  "gpt-5-nano": "GPT-5 nano",
-  "gpt-5-mini": "GPT-5 mini",
+  "gpt-6-luna": "GPT-6 Luna",
+  "gpt-6.1-terra": "GPT-6.1 Terra",
 });
 
 /** Pure: the options for page generation, for one key source. */

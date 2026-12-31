@@ -428,7 +428,7 @@ console.log("\n=== the endpoint ===");
   t(
     "the input is strict: a workspace id only",
     GetAiAllowanceInputSchema.safeParse({ workspaceId: WS }).success &&
-      !GetAiAllowanceInputSchema.safeParse({ workspaceId: WS, model: "gpt-5-mini" }).success &&
+      !GetAiAllowanceInputSchema.safeParse({ workspaceId: WS, model: "gpt-6.1-terra" }).success &&
       !GetAiAllowanceInputSchema.safeParse({}).success,
   );
   const src = readFileSync(join(import.meta.dir, "../src/lib/ai-allowance.functions.ts"), "utf8");

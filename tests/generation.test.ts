@@ -745,13 +745,13 @@ console.log("\n=== settlement → billing_status ===");
 console.log("\n=== model policy (a quality tier, never a model) ===");
 {
   t(
-    "the allowlist is exactly gpt-5-nano and gpt-5-mini",
-    AI_MODELS.join() === "gpt-5-nano,gpt-5-mini",
+    "the allowlist is exactly gpt-6-luna and gpt-6.1-terra",
+    AI_MODELS.join() === "gpt-6-luna,gpt-6.1-terra",
   );
   t("the default tier is standard", GENERATION_DEFAULT_TIER === "standard");
   t(
-    "standard → gpt-5-nano, premium → gpt-5-mini (server-side mapping)",
-    modelForTier("standard") === "gpt-5-nano" && modelForTier("premium") === "gpt-5-mini",
+    "standard → gpt-6-luna, premium → gpt-6.1-terra (server-side mapping)",
+    modelForTier("standard") === "gpt-6-luna" && modelForTier("premium") === "gpt-6.1-terra",
   );
   t(
     "every tier maps to an allowlisted model",
@@ -772,8 +772,8 @@ console.log("\n=== model policy (a quality tier, never a model) ===");
     "a stored model outside the allowlist has no tier (a job carrying one is refused, not upgraded)",
     tierForModel("google/gemini-3.1-pro-preview") === null &&
       tierForModel("gpt-5") === null &&
-      tierForModel("gpt-5-nano") === "standard" &&
-      tierForModel("gpt-5-mini") === "premium",
+      tierForModel("gpt-6-luna") === "standard" &&
+      tierForModel("gpt-6.1-terra") === "premium",
   );
   t(
     "the old OpenRouter ids are not allowed models",
@@ -824,7 +824,7 @@ console.log("\n=== model policy (a quality tier, never a model) ===");
   ]) {
     t(
       `quick page rejects a body carrying \`${key}\` (strict schema)`,
-      !QuickPageInputSchema.safeParse({ ...base, [key]: key === "model" ? "gpt-5-mini" : 1 })
+      !QuickPageInputSchema.safeParse({ ...base, [key]: key === "model" ? "gpt-6.1-terra" : 1 })
         .success,
     );
   }
@@ -1073,7 +1073,7 @@ console.log("\n=== OpenAI page writer (stubbed fetch, through the spend flow) ==
     object: "response",
     created_at: 1,
     status: "completed",
-    model: "gpt-5-nano-2025-08-07",
+    model: "gpt-6-luna-2025-08-07",
     output: [{ type: "message", id: "msg_test", status: "completed", role: "assistant", content }],
     usage,
     ...extra,
@@ -1196,12 +1196,12 @@ console.log("\n=== OpenAI page writer (stubbed fetch, through the spend flow) ==
       JSON.stringify(sent.text?.format?.schema) === JSON.stringify(WRITE_PAGE_SCHEMA),
     JSON.stringify(sent.text),
   );
-  t("standard sends gpt-5-nano", sent.model === "gpt-5-nano", sent.model);
+  t("standard sends gpt-6-luna", sent.model === "gpt-6-luna", sent.model);
   t(
-    "the route's output limit, store off, minimal reasoning, no sampling parameters",
+    "the route's output limit, store off, no reasoning, no sampling parameters",
     sent.max_output_tokens === AI_ROUTE_LIMITS.page_generation.maxOutputTokens &&
       sent.store === false &&
-      sent.reasoning?.effort === "minimal" &&
+      sent.reasoning?.effort === "none" &&
       !("temperature" in sent) &&
       !("top_p" in sent),
     JSON.stringify({ ...sent, instructions: undefined, input: undefined }),
@@ -1223,7 +1223,7 @@ console.log("\n=== OpenAI page writer (stubbed fetch, through the spend flow) ==
   t(
     "the hold is for the page route and the standard model",
     ok.events[0]?.args?._feature === "page_generation" &&
-      ok.events[0]?.args?._model === "gpt-5-nano",
+      ok.events[0]?.args?._model === "gpt-6-luna",
   );
   t(
     "settled with the reported usage, outcome ok",
@@ -1240,8 +1240,8 @@ console.log("\n=== OpenAI page writer (stubbed fetch, through the spend flow) ==
   );
   const premiumSent = JSON.parse(String(premium.requests[0]?.init?.body ?? "{}"));
   t(
-    "premium sends gpt-5-mini, and holds for it",
-    premiumSent.model === "gpt-5-mini" && premium.events[0]?.args?._model === "gpt-5-mini",
+    "premium sends gpt-6.1-terra, and holds for it",
+    premiumSent.model === "gpt-6.1-terra" && premium.events[0]?.args?._model === "gpt-6.1-terra",
   );
 
   const thin = await write(() =>
