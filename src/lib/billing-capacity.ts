@@ -81,6 +81,11 @@ export function internalAccessFields(internalUnlimited: boolean): InternalAccess
 export type BillingFacts = {
   subscriptionStatus: string | null | undefined;
   trialEndsAt: string | null | undefined;
+  /**
+   * Paid until — NOT Stripe's field of the same name, which is "invoiced until"
+   * and runs a month ahead on a failed renewal. The webhook translates; see
+   * paidThrough() in supabase/functions/stripe-webhook/index.ts.
+   */
   currentPeriodEnd: string | null | undefined;
   /**
    * Total pages granted by a platform admin and active right now — the sum of

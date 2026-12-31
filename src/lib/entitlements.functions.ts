@@ -40,6 +40,8 @@ export type PageEntitlement = {
   suspendedPages: number;
   remaining: number;
   currentPeriodEnd: string | null;
+  /** The plan is live but will not renew. */
+  cancelAtPeriodEnd: boolean;
   trialEndsAt: string | null;
   isTrial: boolean;
   aiBalance: number;
@@ -92,7 +94,7 @@ async function countByStatus(workspaceId: string, status: string): Promise<numbe
 }
 
 export async function readEntitlement(workspaceId: string): Promise<PageEntitlement> {
-  const [wsRes, published, drafts, suspended, { data: bal }, granted, internal] = await Promise.all([
+  const [wsRes, published, drafts, suspended, { data: bal }, granted, ending, internal] = await Promise.all([
     sb()
       .from("workspaces")
       .select(
@@ -108,10 +110,22 @@ export async function readEntitlement(workspaceId: string): Promise<PageEntitlem
     // admin/app view and the pre-publish check, where under-reporting capacity
     // shows a confusing number, and over-reporting it hands out free pages.
     readGrantedPages(workspaceId),
+    sb()
+      .from("subscriptions")
+      .select("id")
+      .eq("workspace_id", workspaceId)
+      .in("status", ["active", "trialing", "past_due"])
+      .eq("cancel_at_period_end", true)
+      .limit(1)
+      .maybeSingle(),
     // The founder / internal unlimited entitlement, read fresh (throws on a
     // read failure, like the grants above).
     isInternalUnlimited(workspaceId),
   ]);
+  // Wording only, so a failed read must not break the page or a publish.
+  if (ending.error) {
+    console.error("[entitlements] cancellation read failed", workspaceId, ending.error.message);
+  }
   const ws = wsRes.data;
   if (!ws) {
     // Distinguish "no such workspace" from "entitlement schema missing"
@@ -163,6 +177,7 @@ export async function readEntitlement(workspaceId: string): Promise<PageEntitlem
     suspendedPages: suspended,
     remaining: Math.max(limit - published, 0),
     currentPeriodEnd: ws.current_period_end ?? null,
+    cancelAtPeriodEnd: Boolean(ending.data),
     trialEndsAt: ws.trial_ends_at ?? null,
     isTrial,
     aiBalance: bal?.balance ?? 0,

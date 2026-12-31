@@ -79,9 +79,9 @@ console.log("\n3. The webhook: the price is the plan; reactivation respects capa
 const hook = read("supabase/functions/stripe-webhook/index.ts");
 t(
   "the item price's plan comes first; checkout-time metadata is the last resort",
-  hook.indexOf("itemPrice?.metadata?.plan_tier") > 0 &&
-    hook.indexOf("itemPrice?.metadata?.plan_tier") <
-      hook.indexOf("if (includedPages === 0 && sub.metadata?.plan_tier)"),
+  hook.indexOf("price?.metadata?.plan_tier") > 0 &&
+    hook.indexOf("price?.metadata?.plan_tier") <
+      hook.indexOf("const bought = sub.metadata?.plan_tier"),
 );
 t(
   "reactivation goes through publish_tenant_pages (the capacity gate)",

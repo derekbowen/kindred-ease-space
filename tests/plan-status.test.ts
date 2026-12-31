@@ -116,6 +116,11 @@ console.log("\npaid plan");
   t('status line "Active" (not "active")', s.statusLine === "Active");
   t('date line "Renews Oct 20, 2026"', s.dateLine === "Renews Oct 20, 2026", String(s.dateLine));
   t("an old trial date on a paid plan is ignored", !/trial/i.test(everyString(s)), everyString(s));
+  const ending = describePlanStatus(
+    { subscriptionStatus: "active", trialEndsAt: null, currentPeriodEnd: "2026-10-20T00:00:00.000Z", planKey: "growth", cancelAtPeriodEnd: true },
+    UTC,
+  );
+  t('a plan already cancelled for the period end reads "Ends", never "Renews"', ending.dateLine === "Ends Oct 20, 2026", String(ending.dateLine));
   const pastDue = describePlanStatus(
     { subscriptionStatus: "past_due", trialEndsAt: null, currentPeriodEnd: iso(NOW - D), planKey: "scale" },
     UTC,
@@ -173,6 +178,7 @@ const ROOT = join(import.meta.dir, "..");
 const read = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
 const billing = read("src/routes/_authenticated/app.billing.tsx");
 const dash = read("src/routes/_authenticated/app.index.tsx");
+t("billing passes the scheduled cancellation on", /cancelAtPeriodEnd: ent\.cancelAtPeriodEnd/.test(billing));
 const shell = read("src/routes/_authenticated/app.tsx");
 
 t("billing words the plan card with describePlanStatus", /describePlanStatus\(\{[\s\S]*billingState: ent\.billingState/.test(billing));

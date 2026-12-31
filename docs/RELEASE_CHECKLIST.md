@@ -137,6 +137,10 @@ live build, which never reads the bucket):
 
 - [ ] `20261001000100_template_downloads_bucket.sql` (PRIVATE `template-downloads` bucket, 50 MB zip limit; platform admins may list and upload, nobody else has any access — buyers get a signed URL from `template-download`. Verify: `select public from storage.buckets where id = 'template-downloads'` → `false`)
 
+Billing corrections (independent of the app and webhook deploys, in either order):
+
+- [ ] `20261231000000_private_grant_notes.sql` (members keep reading that their workspace has a grant, but no longer who granted it or why, in the grants table or in the billing history; ten rows of `true`. Its rollback is security-regressive)
+
 The AI model replacement (OpenAI shut the previous models down on 2026-12-11):
 
 - [ ] `20261231000100_ai_model_replacement.sql` (ai_reserve and the spend table accept `gpt-6-luna` and `gpt-6.1-terra`; BEFORE the app build that sends them; five rows of `true`)

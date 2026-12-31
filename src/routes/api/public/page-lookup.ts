@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { clientIp } from "@/lib/public-rate-limit";
+import { mayServePublicly } from "@/lib/serving-gate.server";
 
 const sb = () => supabaseAdmin as any;
 
@@ -105,6 +106,9 @@ export const Route = createFileRoute("/api/public/page-lookup")({
           .eq("verified", true)
           .maybeSingle();
         if (!domain) return json(200, { ok: false, error: "domain_not_found" });
+        // Same answer as a missing page: why it is gone is not public.
+        if (!(await mayServePublicly(domain.workspace_id, "page-lookup")))
+          return json(200, { ok: false, error: "page_not_found" });
 
         const { data: tenantPage } = await sb()
           .from("tenant_pages")

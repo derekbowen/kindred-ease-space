@@ -196,6 +196,7 @@ function BillingPage() {
         subscriptionStatus: ent.subscriptionStatus,
         trialEndsAt: ent.trialEndsAt,
         currentPeriodEnd: ent.currentPeriodEnd,
+        cancelAtPeriodEnd: ent.cancelAtPeriodEnd,
         planKey: ent.planKey,
         internalUnlimited: internal,
         inBeta,

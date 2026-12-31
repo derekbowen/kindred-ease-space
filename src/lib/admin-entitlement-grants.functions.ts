@@ -31,7 +31,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { readEntitlement } from "@/lib/entitlements.functions";
+import { publishPagesAtomically, readEntitlement } from "@/lib/entitlements.functions";
 import {
   GRANT_TYPES,
   isGrantActive,
@@ -126,6 +126,50 @@ async function audit(
   }
 }
 
+/** A new grant, plus how many suspended pages it brought back (null: that step failed). */
+export type GrantResult = GrantRow & { restoredPages: number | null };
+
+/**
+ * Bring back pages that a lapsed subscription took down, up to the capacity the
+ * workspace now has.
+ *
+ * Cancelling flips pages to `billing_suspended`, and only a payment used to flip
+ * them back — so a grant showed capacity while every page stayed offline. The
+ * database gate decides how many fit; a grant that starts later restores nothing
+ * yet.
+ *
+ * Never throws. The grant already exists, and reporting it as failed would
+ * invite a second one.
+ */
+async function restoreSuspendedPages(workspaceId: string): Promise<number | null> {
+  const BATCH = 1000; // PostgREST returns at most 1,000 rows per read
+  let total = 0;
+  try {
+    while (true) {
+      const { data, error } = await sb()
+        .from("tenant_pages")
+        .select("id")
+        .eq("workspace_id", workspaceId)
+        .eq("status", "billing_suspended")
+        .order("created_at", { ascending: true })
+        .limit(BATCH);
+      if (error) throw new Error(error.message);
+      const ids = ((data ?? []) as Array<{ id: string }>).map((r) => r.id);
+      if (ids.length === 0) return total;
+      const { published } = await publishPagesAtomically(workspaceId, ids);
+      total += published;
+      if (published < ids.length || ids.length < BATCH) return total;
+    }
+  } catch (e) {
+    console.error(
+      "[entitlement-grants] page restore failed",
+      workspaceId,
+      e instanceof Error ? e.message : String(e),
+    );
+    return null;
+  }
+}
+
 export type GrantSummary = {
   grants: GrantRow[];
   activeGrantIds: string[];
@@ -208,7 +252,8 @@ export const GrantInputSchema = z.object({
 });
 
 /**
- * Create a grant. Does not touch Stripe, the workspace row, or any page.
+ * Create a grant, and bring back any pages a lapsed subscription suspended.
+ * Does not touch Stripe or the workspace row.
  *
  * Multiple concurrent grants are allowed and additive by design — a 50-page
  * beta plus a 20-page apology promo is 70 pages, and both stay separately
@@ -217,7 +262,7 @@ export const GrantInputSchema = z.object({
 export const grantEntitlement = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => GrantInputSchema.parse(d))
-  .handler(async ({ data, context }) => {
+  .handler(async ({ data, context }): Promise<GrantResult> => {
     await assertAdmin(context.userId);
     assertGrantTypeWritableHere(data.grantType);
 
@@ -246,7 +291,7 @@ export const grantEntitlement = createServerFn({ method: "POST" })
     if (error) throw new Error(`grant failed: ${error.message}`);
 
     await audit(data.workspaceId, "trial.granted", context.userId, null, row, data.reason);
-    return row as GrantRow;
+    return { ...(row as GrantRow), restoredPages: await restoreSuspendedPages(data.workspaceId) };
   });
 
 /**
@@ -287,8 +332,9 @@ export const revokeGrant = createServerFn({ method: "POST" })
   });
 
 /**
- * Extend or change a grant: revoke the old one and create its replacement, in
- * that order, recorded as `trial.updated`.
+ * Extend or change a grant: create the replacement, then revoke the old one,
+ * recorded as `trial.updated`. In that order, so a failure part-way can never
+ * leave the customer with neither.
  *
  * Modelled as two rows rather than an UPDATE because the question worth
  * answering later is "what did we promise this customer, and when did it
@@ -297,7 +343,7 @@ export const revokeGrant = createServerFn({ method: "POST" })
 export const replaceGrant = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => GrantInputSchema.extend({ replacesGrantId: z.string().uuid() }).parse(d))
-  .handler(async ({ data, context }) => {
+  .handler(async ({ data, context }): Promise<GrantResult> => {
     await assertAdmin(context.userId);
     assertGrantTypeWritableHere(data.grantType);
 
@@ -313,15 +359,6 @@ export const replaceGrant = createServerFn({ method: "POST" })
     const expiresAt = data.noExpiry ? null : (data.expiresAt ?? null);
     if (!data.noExpiry && expiresAt === null) {
       throw new Error("expires_at_required_unless_no_expiry");
-    }
-
-    if (!before.revoked_at) {
-      const { error: revErr } = await sb()
-        .from("workspace_entitlement_grants")
-        .update({ revoked_at: new Date().toISOString() })
-        .eq("id", data.replacesGrantId)
-        .is("revoked_at", null);
-      if (revErr) throw new Error(`replace failed at revoke: ${revErr.message}`);
     }
 
     const { data: after, error } = await sb()
@@ -340,6 +377,24 @@ export const replaceGrant = createServerFn({ method: "POST" })
       .single();
     if (error) throw new Error(`replace failed at insert: ${error.message}`);
 
+    if (!before.revoked_at) {
+      const revoke = (id: string) =>
+        sb()
+          .from("workspace_entitlement_grants")
+          .update({ revoked_at: new Date().toISOString() })
+          .eq("id", id)
+          .is("revoked_at", null);
+      const { error: revErr } = await revoke(data.replacesGrantId);
+      if (revErr) {
+        // Both are active now. Undo the new one so a retry starts clean.
+        const { error: undoErr } = await revoke(after.id);
+        throw new Error(
+          `replace failed at revoke: ${revErr.message}` +
+            (undoErr ? ` — both grants are still active; revoke ${after.id} by hand` : ""),
+        );
+      }
+    }
+
     await audit(data.workspaceId, "trial.updated", context.userId, before, after, data.reason);
-    return after as GrantRow;
+    return { ...(after as GrantRow), restoredPages: await restoreSuspendedPages(data.workspaceId) };
   });

@@ -36,6 +36,8 @@ export type PlanStatusInput = {
   subscriptionStatus: string | null | undefined;
   trialEndsAt: string | null | undefined;
   currentPeriodEnd?: string | null;
+  /** The customer has cancelled and the plan stops at currentPeriodEnd. */
+  cancelAtPeriodEnd?: boolean;
   /** The plan key stored on the workspace ('starter', 'growth', …). */
   planKey?: string | null;
   /**
@@ -239,9 +241,9 @@ export function describePlanStatus(input: PlanStatusInput, opts: WordingOptions 
     };
   }
 
-  const renews =
+  const periodLine =
     state === "active" && input.currentPeriodEnd
-      ? `Renews ${formatPlanDate(input.currentPeriodEnd, tz)}`
+      ? `${input.cancelAtPeriodEnd ? "Ends" : "Renews"} ${formatPlanDate(input.currentPeriodEnd, tz)}`
       : null;
   // The badge names the plan alone only while the subscription is active. A
   // cancelled or past-due plan showed just "Growth" in the shell, as if all
@@ -253,7 +255,7 @@ export function describePlanStatus(input: PlanStatusInput, opts: WordingOptions 
     badge: planName ? (healthy ? planName : `${planName} · ${statusLabel}`) : statusLabel,
     planLabel: planName || "—",
     statusLine: statusLabel,
-    dateLine: renews,
+    dateLine: periodLine,
     trialHeadline: null,
     daysLeft: null,
   };

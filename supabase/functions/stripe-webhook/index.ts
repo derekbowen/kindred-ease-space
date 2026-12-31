@@ -89,6 +89,46 @@ function assertTestModeWorkspace(
 }
 
 /**
+ * Run a database call and throw if it failed.
+ *
+ * supabase-js reports a failed write by RETURNING an error, not by throwing.
+ * Every write below used to be a bare await, so a failure was invisible: the
+ * event was marked processed, Stripe got a 200 and never retried, and the
+ * customer had paid for something they did not receive. Throwing here reaches
+ * the 500 at the bottom of the handler, which is what makes Stripe try again.
+ */
+async function must<T>(
+  what: string,
+  query: PromiseLike<{ data: T; error: { message: string } | null }>,
+): Promise<T> {
+  const { data, error } = await query;
+  if (error) throw new Error(`${what}: ${error.message}`);
+  return data;
+}
+
+const idOf = (ref: unknown): string | null =>
+  typeof ref === "string" ? ref : ((ref as { id?: string } | null | undefined)?.id ?? null);
+
+/**
+ * The next two read a field from where the 2024-06-20 API has it, or from where
+ * 2025-03-31 moved it. An event arrives in its ENDPOINT's version, which is set
+ * in Stripe; the version this code pins covers only what it fetches itself.
+ */
+function subscriptionIdOf(invoice: Stripe.Invoice): string | null {
+  const moved = (
+    invoice as unknown as { parent?: { subscription_details?: { subscription?: unknown } | null } }
+  ).parent?.subscription_details?.subscription;
+  return idOf(invoice.subscription) ?? idOf(moved);
+}
+function periodEndOf(sub: Stripe.Subscription): number | null {
+  if (typeof sub.current_period_end === "number") return sub.current_period_end;
+  const ends = sub.items.data
+    .map((item) => (item as unknown as { current_period_end?: unknown }).current_period_end)
+    .filter((end): end is number => typeof end === "number");
+  return ends.length > 0 ? Math.max(...ends) : null;
+}
+
+/**
  * Which workspace a charge belongs to.
  *
  * Preferred route is charge -> invoice -> subscription, because the
@@ -96,45 +136,57 @@ function assertTestModeWorkspace(
  * every other handler uses. A one-off charge has no invoice, so fall back to
  * the customer mapping.
  *
- * Returns null rather than throwing: a refund or dispute must still be
- * recorded even when we cannot attribute it, and an unattributed one is
- * exactly the case a human needs to see.
+ * Returns null when nothing matches: a refund or dispute must still be recorded
+ * even when we cannot attribute it, and an unattributed one is exactly the case
+ * a human needs to see. A database failure is different — that throws, so the
+ * event is retried rather than recorded against nobody.
  */
 async function workspaceForCharge(
   admin: Admin,
   stripe: Stripe,
   charge: Stripe.Charge,
 ): Promise<string | null> {
-  const invoiceId =
-    typeof charge.invoice === "string" ? charge.invoice : (charge.invoice?.id ?? null);
+  let invoiceId = idOf(charge.invoice);
+  if (charge.invoice === undefined) {
+    // Newer event versions leave the field out; the version pinned here has it.
+    try {
+      invoiceId = idOf((await stripe.charges.retrieve(charge.id)).invoice);
+    } catch (e) {
+      console.error(`[stripe-webhook] charge lookup failed for ${charge.id}`, e);
+    }
+  }
   if (invoiceId) {
+    let subId: string | null = null;
     try {
       const invoice = await stripe.invoices.retrieve(invoiceId);
-      const subId =
-        typeof invoice.subscription === "string"
-          ? invoice.subscription
-          : (invoice.subscription?.id ?? null);
-      if (subId) {
-        const { data } = await admin
+      subId = subscriptionIdOf(invoice);
+    } catch (e) {
+      console.error(`[stripe-webhook] invoice lookup failed for charge ${charge.id}`, e);
+    }
+    if (subId) {
+      const data = await must(
+        "subscription lookup",
+        admin
           .from("subscriptions")
           .select("workspace_id")
           .eq("stripe_subscription_id", subId)
-          .maybeSingle();
-        if (data?.workspace_id) return data.workspace_id as string;
-      }
-    } catch (e) {
-      console.error(`[stripe-webhook] invoice lookup failed for charge ${charge.id}`, e);
+          .maybeSingle(),
+      );
+      if (data?.workspace_id) return data.workspace_id as string;
     }
   }
 
   const customerId =
     typeof charge.customer === "string" ? charge.customer : (charge.customer?.id ?? null);
   if (customerId) {
-    const { data } = await admin
-      .from("stripe_customers")
-      .select("workspace_id")
-      .eq("stripe_customer_id", customerId)
-      .maybeSingle();
+    const data = await must(
+      "customer lookup",
+      admin
+        .from("stripe_customers")
+        .select("workspace_id")
+        .eq("stripe_customer_id", customerId)
+        .maybeSingle(),
+    );
     if (data?.workspace_id) return data.workspace_id as string;
   }
   return null;
@@ -146,6 +198,10 @@ async function logBilling(
   event_type: string,
   stripe_event_id: string,
   data: Record<string, unknown> = {},
+  // Set where the audit row IS the outcome (refunds, disputes, a plan nobody
+  // can identify). Elsewhere the entitlement has already been written, and a
+  // retry would repeat work that succeeded just to record it.
+  { required = false }: { required?: boolean } = {},
 ) {
   const { error } = await admin.from("billing_events").insert({
     workspace_id,
@@ -153,7 +209,10 @@ async function logBilling(
     stripe_event_id,
     data,
   });
-  if (error) console.error("billing_events insert failed", error.message);
+  if (error) {
+    if (required) throw new Error(`billing_events insert (${event_type}): ${error.message}`);
+    console.error("billing_events insert failed", error.message);
+  }
 }
 
 // Billing suspension keeps content, kills publication: published pages flip to
@@ -166,68 +225,8 @@ async function suspendPages(admin: Admin, workspace_id: string) {
     .update({ status: "billing_suspended" }, { count: "exact" })
     .eq("workspace_id", workspace_id)
     .eq("status", "published");
-  if (error) console.error("suspendPages failed", error.message);
+  if (error) throw new Error(`suspend pages: ${error.message}`);
   return count ?? 0;
-}
-
-/**
- * Another base-plan subscription for this workspace that still pays
- * (active / trialing / past_due), if any. A canceled owner who resubscribes
- * has two subscription objects; a late or retried event for the OLD one
- * (Stripe retries for days, and a dashboard resend is always possible) must
- * not set the workspace's status or suspend the pages the NEW one pays for.
- * Only base-plan subscriptions are in this table: add-ons branch out before
- * the upsert. A failed read throws, so Stripe retries rather than guessing.
- */
-async function otherPayingPlan(
-  admin: Admin,
-  workspace_id: string,
-  subscriptionId: string,
-): Promise<string | null> {
-  const { data, error } = await admin
-    .from("subscriptions")
-    .select("stripe_subscription_id")
-    .eq("workspace_id", workspace_id)
-    .neq("stripe_subscription_id", subscriptionId)
-    .in("status", ["active", "trialing", "past_due"])
-    .limit(1);
-  if (error) throw new Error(`subscription lookup failed: ${error.message}`);
-  const row = ((data ?? []) as Array<{ stripe_subscription_id?: string }>)[0];
-  return row?.stripe_subscription_id ?? null;
-}
-
-/**
- * Payment restored: bring billing-suspended pages back at their original
- * URLs — through the same atomic capacity gate as a publish
- * (publish_tenant_pages), oldest first, so a workspace that comes back on a
- * smaller plan never gets more live pages than it now pays for. Pages beyond
- * the plan stay suspended, content and URLs intact. Read in batches (the API
- * answers at most 1,000 rows); a failed gate throws so Stripe retries.
- */
-async function reactivatePages(admin: Admin, workspace_id: string) {
-  let restored = 0;
-  for (let round = 0; round < 50; round++) {
-    const { data: rows, error } = await admin
-      .from("tenant_pages")
-      .select("id")
-      .eq("workspace_id", workspace_id)
-      .eq("status", "billing_suspended")
-      .order("created_at", { ascending: true })
-      .order("id", { ascending: true })
-      .limit(1000);
-    if (error) throw new Error(`reactivatePages read failed: ${error.message}`);
-    const ids = ((rows ?? []) as Array<{ id: string }>).map((r) => r.id);
-    if (ids.length === 0) break;
-    const { data, error: gateErr } = await admin.rpc("publish_tenant_pages", {
-      _workspace_id: workspace_id,
-      _page_ids: ids,
-    });
-    if (gateErr) throw new Error(`reactivatePages gate failed: ${gateErr.message}`);
-    const published = Number((data as { published?: number } | null)?.published ?? 0);
-    restored += published;
-    if (published < ids.length) break; // the plan's capacity is used up
-  }
-  return restored;
 }
 
 /**
@@ -257,6 +256,237 @@ export function stripeEnvFor(url: string) {
     apiKey: Deno.env.get("STRIPE_SECRET_KEY" + suffix),
     webhookSecret: Deno.env.get("STRIPE_WEBHOOK_SECRET" + suffix),
   };
+}
+
+/**
+ * Bring billing-suspended pages back at their original URLs, through the same
+ * atomic capacity gate as a publish (publish_tenant_pages), oldest first.
+ *
+ * Used when payment is restored, so coming back on a smaller plan never gives
+ * more live pages than it pays for; and after a cancellation, because losing a
+ * subscription does not mean losing an admin grant. The gate decides how many
+ * fit. Pages beyond it stay suspended, content and URLs intact.
+ */
+async function reactivatePages(admin: Admin, workspace_id: string) {
+  const BATCH = 1000; // PostgREST returns at most 1,000 rows per read
+  let total = 0;
+  while (true) {
+    const rows = await must(
+      "suspended page read",
+      admin
+        .from("tenant_pages")
+        .select("id")
+        .eq("workspace_id", workspace_id)
+        .eq("status", "billing_suspended")
+        .order("created_at", { ascending: true })
+        .order("id", { ascending: true })
+        .limit(BATCH),
+    );
+    const ids = ((rows ?? []) as Array<{ id: string }>).map((r) => r.id);
+    if (ids.length === 0) return total;
+    const result = (await must(
+      "page republish",
+      admin.rpc("publish_tenant_pages", { _workspace_id: workspace_id, _page_ids: ids }),
+    )) as { published?: number } | null;
+    const published = Number(result?.published ?? 0);
+    total += published;
+    if (published < ids.length || ids.length < BATCH) return total;
+  }
+}
+
+/**
+ * Which plan a subscription is paying for NOW.
+ *
+ * The price is the evidence. `sub.metadata.plan_tier` is written once, at
+ * checkout, and Stripe's portal does not touch it when a customer switches
+ * plan — so reading it first meant an upgrade to Agency was charged at $299 and
+ * kept Starter's 100 pages, and a downgrade kept the bigger limit. It is only
+ * the last resort, for a negotiated price that matches nothing in the catalog.
+ */
+async function currentPlan(
+  stripe: Stripe,
+  sub: Stripe.Subscription,
+): Promise<{ tier: string; source: "price" | "amount" | "checkout" | "none" }> {
+  const price = sub.items.data[0]?.price;
+  const tagged =
+    price?.metadata?.plan_tier ??
+    (await resolveTierFromPrice(stripe, price?.id ?? null).catch(() => undefined));
+  if (tagged && pagesForTier(tagged) > 0) return { tier: tagged, source: "price" };
+  // A price made by hand in the dashboard often has no metadata. What the
+  // customer is charged still identifies the plan.
+  const byAmount = tierByMonthlyPrice(price?.unit_amount);
+  if (byAmount) return { tier: byAmount, source: "amount" };
+  const bought = sub.metadata?.plan_tier;
+  if (bought && pagesForTier(bought) > 0) return { tier: bought, source: "checkout" };
+  return { tier: tagged || bought || "unknown", source: "none" };
+}
+
+/** Statuses that keep pages online, strongest claim first. */
+function standing(status: string): number {
+  if (status === "active" || status === "trialing") return 2;
+  if (status === "past_due") return 1;
+  return 0;
+}
+
+/**
+ * The subscription that decides this workspace's entitlement.
+ *
+ * A workspace can have several: an abandoned checkout, a plan that was replaced,
+ * a second one bought by mistake. Events arrive for all of them, and the last to
+ * arrive used to win — so an old one ending could take down a paying customer's
+ * pages. The best-standing subscription governs; between equals, the newest.
+ *
+ * Our own rows only say where to look. Stripe is asked for the current state, so
+ * a row left "active" by a missed event cannot keep a cancelled workspace up.
+ */
+async function governingSubscription(
+  admin: Admin,
+  stripe: Stripe,
+  workspace_id: string,
+  sub: Stripe.Subscription,
+): Promise<Stripe.Subscription> {
+  const rows = await must(
+    "other subscriptions",
+    admin
+      .from("subscriptions")
+      .select("stripe_subscription_id")
+      .eq("workspace_id", workspace_id)
+      .neq("stripe_subscription_id", sub.id)
+      .in("status", ["active", "trialing", "past_due"]),
+  );
+  let best = sub;
+  for (const row of (rows ?? []) as Array<{ stripe_subscription_id: string | null }>) {
+    if (!row.stripe_subscription_id) continue;
+    let other: Stripe.Subscription;
+    try {
+      other = await stripe.subscriptions.retrieve(row.stripe_subscription_id);
+    } catch (e) {
+      // Stripe has never heard of it (a leftover test-mode row, say). That will
+      // not change on retry, and it must not block a real customer. Anything
+      // else is an outage: throw, and let Stripe redeliver.
+      if ((e as { code?: string })?.code === "resource_missing") continue;
+      throw e;
+    }
+    const gap = standing(other.status) - standing(best.status);
+    if (gap > 0 || (gap === 0 && standing(other.status) > 0 && other.created > best.created)) {
+      best = other;
+    }
+  }
+  return best;
+}
+
+const isoDate = (seconds: number) => new Date(seconds * 1000).toISOString();
+
+/**
+ * The date up to which this customer has actually paid.
+ *
+ * `workspaces.current_period_end` is what src/lib/billing-capacity.ts and its
+ * SQL twin count from, and both read it as "paid until". Stripe's field means
+ * "invoiced until", and it moves forward when the renewal invoice is created,
+ * before the card is charged. Copying it across gave a failed renewal the whole
+ * unpaid month plus the seven days' grace, and told a customer whose plan had
+ * already been cancelled that their pages were still up.
+ */
+async function paidThrough(
+  admin: Admin,
+  workspace_id: string,
+  sub: Stripe.Subscription,
+  eventCreated: number,
+): Promise<string | null> {
+  // Can be absent on some subscription states; new Date(NaN) would throw.
+  const periodEnd = periodEndOf(sub);
+  if (standing(sub.status) === 2) return periodEnd === null ? null : isoDate(periodEnd);
+
+  const notAfter = (limit: number) => Math.min(periodEnd ?? limit, limit);
+  if (sub.status !== "past_due") return isoDate(notAfter(sub.ended_at ?? eventCreated));
+
+  // The clock starts at the first failure. Every later retry sends another
+  // past_due event, and those must not restart it.
+  const failedAt = notAfter(eventCreated);
+  const ws = await must(
+    "workspace billing read",
+    admin
+      .from("workspaces")
+      .select("subscription_status, current_period_end")
+      .eq("id", workspace_id)
+      .maybeSingle(),
+  );
+  const started =
+    ws?.subscription_status === "past_due" && ws.current_period_end
+      ? Date.parse(ws.current_period_end as string) / 1000
+      : NaN;
+  return isoDate(started < failedAt ? started : failedAt);
+}
+
+/** Write what `sub` entitles this workspace to, and bring its pages in line. */
+async function applyPlan(
+  admin: Admin,
+  stripe: Stripe,
+  workspace_id: string,
+  sub: Stripe.Subscription,
+  event: Stripe.Event,
+) {
+  const { tier } = await currentPlan(stripe, sub);
+  const includedPages = pagesForTier(tier);
+  const entitled = standing(sub.status) > 0;
+
+  const patch: Record<string, unknown> = {
+    subscription_status: sub.status,
+    current_period_end: await paidThrough(admin, workspace_id, sub, event.created),
+  };
+  if (includedPages > 0) {
+    patch.plan = tier;
+    // Entitlement: the plan's capacity while the subscription is entitled
+    // (active/trialing/past_due keeps pages online — grace period).
+    if (entitled) patch.page_limit_base = includedPages;
+  }
+  await must(
+    "workspace entitlement",
+    admin.from("workspaces").update(patch).eq("id", workspace_id),
+  );
+
+  if (entitled) {
+    // Payment truth restored (e.g. past_due -> active): bring any
+    // billing-suspended pages back at their original URLs.
+    const restored = await reactivatePages(admin, workspace_id);
+    if (restored > 0) {
+      await logBilling(admin, workspace_id, "pages_reactivated", event.id, { restored });
+    }
+  } else if (["canceled", "unpaid"].includes(sub.status)) {
+    // Suspend publication, keep the content. The rows (and their slugs/URLs)
+    // survive so payment restores everything.
+    const suspended = await suspendPages(admin, workspace_id);
+    const kept = await reactivatePages(admin, workspace_id);
+    await logBilling(admin, workspace_id, "pages_suspended", event.id, {
+      suspended: Math.max(suspended - kept, 0),
+      kept_by_grant: kept,
+      reason: sub.status,
+    });
+  }
+}
+
+/** Bring the workspace up to date after something happened to `sub`. */
+async function syncWorkspace(
+  admin: Admin,
+  stripe: Stripe,
+  workspace_id: string,
+  sub: Stripe.Subscription,
+  event: Stripe.Event,
+) {
+  // A checkout that was never paid for says nothing about the workspace.
+  // Applying it ended the trial of anyone who opened checkout and left.
+  if (sub.status === "incomplete" || sub.status === "incomplete_expired") return;
+  const governing = await governingSubscription(admin, stripe, workspace_id, sub);
+  if (governing.id !== sub.id) {
+    // The event is about another subscription. Its own row is recorded by the
+    // caller; the workspace and its pages belong to the governing one.
+    await logBilling(admin, workspace_id, "stale_subscription_event_ignored", event.id, {
+      subscription: sub.id,
+      status: sub.status,
+      current_subscription: governing.id,
+    });
+  }
+  await applyPlan(admin, stripe, workspace_id, governing, event);
 }
 
 Deno.serve(async (req) => {
@@ -322,7 +552,7 @@ Deno.serve(async (req) => {
   }
 
   const markEvent = async (status: "processed" | "error", errText?: string) => {
-    await admin
+    const { error } = await admin
       .from("stripe_webhook_events")
       .update({
         processing_status: status,
@@ -330,6 +560,8 @@ Deno.serve(async (req) => {
         error: errText ?? null,
       })
       .eq("stripe_event_id", event.id);
+    // Bookkeeping only: the work itself has already succeeded or failed.
+    if (error) console.error(`could not mark event ${event.id} ${status}`, error.message);
   };
 
   try {
@@ -389,40 +621,52 @@ Deno.serve(async (req) => {
         if (!workspace_id) break;
         assertTestModeWorkspace(env, workspace_id);
 
-        const entitled = ["active", "trialing", "past_due"].includes(sub.status);
+        const entitled = standing(sub.status) > 0;
 
         // ---- feature add-ons (dmchamp / affiliate tiers) -------------------
         const addonKey = sub.metadata?.addon_key;
         if (addonKey && isAddonKey(addonKey)) {
           if (addonKey.startsWith("affiliate")) {
-            await admin.from("workspace_affiliate_settings").upsert(
-              {
-                workspace_id,
-                addon_status:
-                  sub.status === "trialing" ? "trialing" : entitled ? "active" : "canceled",
-                addon_tier: sub.metadata?.addon_tier || "standard",
-              },
-              { onConflict: "workspace_id" },
+            await must(
+              "affiliate add-on",
+              admin.from("workspace_affiliate_settings").upsert(
+                {
+                  workspace_id,
+                  addon_status:
+                    sub.status === "trialing" ? "trialing" : entitled ? "active" : "canceled",
+                  addon_tier: sub.metadata?.addon_tier || "standard",
+                },
+                { onConflict: "workspace_id" },
+              ),
             );
           } else {
             const status = entitled ? "active" : "canceled";
-            const { data: existing } = await admin
-              .from("addon_requests")
-              .select("id")
-              .eq("workspace_id", workspace_id)
-              .eq("addon_key", addonKey)
-              .limit(1)
-              .maybeSingle();
+            const existing = await must(
+              "add-on lookup",
+              admin
+                .from("addon_requests")
+                .select("id")
+                .eq("workspace_id", workspace_id)
+                .eq("addon_key", addonKey)
+                .limit(1)
+                .maybeSingle(),
+            );
             if (existing) {
-              await admin.from("addon_requests").update({ status }).eq("id", existing.id);
+              await must(
+                "add-on update",
+                admin.from("addon_requests").update({ status }).eq("id", existing.id),
+              );
             } else {
-              await admin.from("addon_requests").insert({
-                workspace_id,
-                addon_key: addonKey,
-                addon_name: ADDON_CATALOG[addonKey].name,
-                price_cents: ADDON_CATALOG[addonKey].priceCents,
-                status,
-              });
+              await must(
+                "add-on insert",
+                admin.from("addon_requests").insert({
+                  workspace_id,
+                  addon_key: addonKey,
+                  addon_name: ADDON_CATALOG[addonKey].name,
+                  price_cents: ADDON_CATALOG[addonKey].priceCents,
+                  status,
+                }),
+              );
               // White-glove add-ons need a human — surface the sale as a
               // high-priority support ticket instead of an unseen table row.
               const { data: wsRow } = await admin
@@ -453,10 +697,13 @@ Deno.serve(async (req) => {
         if (sub.metadata?.page_addon === "1") {
           const qty = sub.items.data[0]?.quantity ?? 1;
           const addonPages = entitled ? qty * PAGE_ADDON.pagesPerUnit : 0;
-          await admin
-            .from("workspaces")
-            .update({ page_limit_addon: addonPages })
-            .eq("id", workspace_id);
+          await must(
+            "page add-on",
+            admin
+              .from("workspaces")
+              .update({ page_limit_addon: addonPages })
+              .eq("id", workspace_id),
+          );
           await logBilling(admin, workspace_id, "page_addon_updated", event.id, {
             quantity: qty,
             addon_pages: addonPages,
@@ -466,125 +713,72 @@ Deno.serve(async (req) => {
         }
 
         // ---- base page plan -------------------------------------------------
-        // The price being charged IS the plan. A plan change in the Stripe
-        // Billing Portal swaps the item's price but leaves the subscription
-        // metadata written at checkout behind, so that metadata is only the
-        // last resort (after the amount recovery below), never the first.
-        const itemPrice = sub.items.data[0]?.price;
-        const priceId = itemPrice?.id ?? null;
-        let tier: string =
-          (itemPrice?.metadata?.plan_tier as string | undefined) ??
-          (await resolveTierFromPrice(stripe, priceId).catch(() => "unknown"));
-        let includedPages = pagesForTier(tier);
+        const priceId = sub.items.data[0]?.price.id ?? null;
+        const amount = sub.items.data[0]?.price.unit_amount ?? null;
+        const { tier, source } = await currentPlan(stripe, sub);
+        const includedPages = pagesForTier(tier);
+        const periodEnd = periodEndOf(sub);
 
-        // A price with no plan_tier metadata used to resolve to "unknown", give
-        // 0 pages, and silently skip the entitlement update below — so a
-        // customer Stripe had genuinely charged stayed on trial capacity and
-        // nothing anywhere said so. What they are being charged identifies the
-        // plan unambiguously, so recover from the amount before giving up.
-        if (includedPages === 0) {
-          const amount = sub.items.data[0]?.price.unit_amount ?? null;
-          const recovered = tierByMonthlyPrice(amount);
-          if (recovered) {
-            console.warn(
-              `[stripe-webhook] price ${priceId} has no plan_tier metadata; recovered "${recovered}" from unit_amount ${amount}`,
-            );
-            tier = recovered;
-            includedPages = pagesForTier(recovered);
-            await logBilling(admin, workspace_id, "plan_tier_recovered_from_price", event.id, {
-              subscription: sub.id,
-              price: priceId,
-              unit_amount: amount,
-              recovered_tier: recovered,
-            });
-          }
-        }
-
-        // The checkout-time metadata, only when neither the price nor the
-        // amount names a plan.
-        if (includedPages === 0 && sub.metadata?.plan_tier) {
-          tier = sub.metadata.plan_tier;
-          includedPages = pagesForTier(tier);
-        }
-
-        // Still unresolved: the customer is paying for something this catalog
-        // does not describe. Never silent — that is a paying customer capped at
-        // trial capacity, and it is invisible until they complain.
-        if (includedPages === 0) {
-          console.error(
-            `[stripe-webhook] UNRESOLVED PLAN: workspace ${workspace_id}, subscription ${sub.id}, ` +
-              `price ${priceId}, tier "${tier}", amount ${sub.items.data[0]?.price.unit_amount}. ` +
-              `Entitlement NOT granted — this customer may be paying for capacity they do not have.`,
-          );
-          await logBilling(admin, workspace_id, "plan_tier_unresolved", event.id, {
-            subscription: sub.id,
-            price: priceId,
-            tier,
-            unit_amount: sub.items.data[0]?.price.unit_amount ?? null,
-            status: sub.status,
-            severity: "needs_human",
-          });
-        }
-        // current_period_end can be absent on some subscription states; guard
-        // against new Date(NaN) which would throw and force endless retries.
-        const periodEnd =
-          typeof sub.current_period_end === "number"
-            ? new Date(sub.current_period_end * 1000).toISOString()
-            : null;
-        await admin.from("subscriptions").upsert(
-          {
-            workspace_id,
-            stripe_subscription_id: sub.id,
-            stripe_price_id: priceId,
-            plan_tier: tier,
-            status: sub.status,
-            current_period_end: periodEnd,
-            cancel_at_period_end: sub.cancel_at_period_end,
-          },
-          { onConflict: "stripe_subscription_id" },
+        await must(
+          "subscription row",
+          admin.from("subscriptions").upsert(
+            {
+              workspace_id,
+              stripe_subscription_id: sub.id,
+              stripe_price_id: priceId,
+              plan_tier: tier,
+              status: sub.status,
+              current_period_end: periodEnd === null ? null : isoDate(periodEnd),
+              // Stripe can express "ends with this period" either way.
+              cancel_at_period_end:
+                sub.cancel_at_period_end ||
+                (typeof sub.cancel_at === "number" &&
+                  periodEnd !== null &&
+                  sub.cancel_at <= periodEnd),
+            },
+            { onConflict: "stripe_subscription_id" },
+          ),
         );
 
-        // This subscription no longer pays, but another plan subscription for
-        // the workspace does: the event is about the old one. Its own row is
-        // recorded above; the workspace and its pages belong to the new one.
-        if (!entitled) {
-          const current = await otherPayingPlan(admin, workspace_id, sub.id);
-          if (current) {
-            await logBilling(admin, workspace_id, "stale_subscription_event_ignored", event.id, {
+        if (source === "amount" || source === "checkout") {
+          console.warn(
+            `[stripe-webhook] price ${priceId} has no usable plan_tier; read "${tier}" from ${source} (amount ${amount})`,
+          );
+          await logBilling(
+            admin,
+            workspace_id,
+            source === "amount" ? "plan_tier_recovered_from_price" : "plan_tier_from_checkout",
+            event.id,
+            { subscription: sub.id, price: priceId, unit_amount: amount, recovered_tier: tier },
+          );
+        }
+        // Unresolved: the customer is paying for something this catalog does not
+        // describe. Never silent — that is a paying customer capped at trial
+        // capacity, and it is invisible until they complain.
+        if (source === "none") {
+          console.error(
+            `[stripe-webhook] UNRESOLVED PLAN: workspace ${workspace_id}, subscription ${sub.id}, ` +
+              `price ${priceId}, tier "${tier}", amount ${amount}. ` +
+              `Entitlement NOT granted — this customer may be paying for capacity they do not have.`,
+          );
+          await logBilling(
+            admin,
+            workspace_id,
+            "plan_tier_unresolved",
+            event.id,
+            {
               subscription: sub.id,
+              price: priceId,
+              tier,
+              unit_amount: amount,
               status: sub.status,
-              current_subscription: current,
-            });
-            break;
-          }
+              severity: "needs_human",
+            },
+            { required: true },
+          );
         }
 
-        const wsPatch: Record<string, unknown> = {
-          subscription_status: sub.status,
-          current_period_end: periodEnd,
-        };
-        if (includedPages > 0) {
-          wsPatch.plan = tier;
-          // Entitlement: the plan's capacity while the subscription is entitled
-          // (active/trialing/past_due keeps pages online — grace period).
-          if (entitled) wsPatch.page_limit_base = includedPages;
-        }
-        await admin.from("workspaces").update(wsPatch).eq("id", workspace_id);
-
-        if (entitled) {
-          // Payment truth restored (e.g. past_due -> active): bring any
-          // billing-suspended pages back at their original URLs.
-          const restored = await reactivatePages(admin, workspace_id);
-          if (restored > 0) {
-            await logBilling(admin, workspace_id, "pages_reactivated", event.id, { restored });
-          }
-        } else if (["canceled", "unpaid", "incomplete_expired"].includes(sub.status)) {
-          const suspended = await suspendPages(admin, workspace_id);
-          await logBilling(admin, workspace_id, "pages_suspended", event.id, {
-            suspended,
-            reason: sub.status,
-          });
-        }
+        await syncWorkspace(admin, stripe, workspace_id, sub, event);
 
         await logBilling(admin, workspace_id, "subscription_updated", event.id, {
           plan_tier: tier,
@@ -596,32 +790,27 @@ Deno.serve(async (req) => {
       }
       case "invoice.paid": {
         const inv = event.data.object as Stripe.Invoice;
-        const subId = inv.subscription as string | null;
+        const subId = subscriptionIdOf(inv);
         if (!subId) break;
 
-        // Resolve workspace + tier from our local row, falling back to Stripe
-        // when the subscription.created event hasn't been processed yet.
-        let workspace_id: string | null = null;
-        let plan_tier: string | null = null;
-        let product_kind: string | null = null;
-        const { data: sub } = await admin
-          .from("subscriptions")
-          .select("workspace_id, plan_tier")
-          .eq("stripe_subscription_id", subId)
-          .maybeSingle();
+        // Resolve the workspace from our local row, falling back to Stripe when
+        // the subscription.created event hasn't been processed yet. The plan
+        // always comes from Stripe: our row may predate a plan change.
+        const sub = await must(
+          "subscription lookup",
+          admin
+            .from("subscriptions")
+            .select("workspace_id")
+            .eq("stripe_subscription_id", subId)
+            .maybeSingle(),
+        );
         const stripeSub = await stripe.subscriptions.retrieve(subId);
         // Feature/page add-on invoices don't grant AI credits.
         if (stripeSub.metadata?.addon_key || stripeSub.metadata?.page_addon === "1") break;
-        product_kind = stripeSub.metadata?.product_kind ?? null;
-        if (sub?.workspace_id) {
-          workspace_id = sub.workspace_id;
-          plan_tier = sub.plan_tier;
-        } else {
-          workspace_id = stripeSub.metadata?.workspace_id ?? null;
-          const priceId = stripeSub.items.data[0]?.price.id ?? null;
-          plan_tier =
-            stripeSub.metadata?.plan_tier ?? (await resolveTierFromPrice(stripe, priceId));
-        }
+        const product_kind = stripeSub.metadata?.product_kind ?? null;
+        const plan_tier = (await currentPlan(stripe, stripeSub)).tier;
+        const workspace_id: string | null =
+          sub?.workspace_id ?? stripeSub.metadata?.workspace_id ?? null;
         if (!workspace_id) break;
         assertTestModeWorkspace(env, workspace_id);
 
@@ -667,13 +856,16 @@ Deno.serve(async (req) => {
       }
       case "invoice.payment_failed": {
         const inv = event.data.object as Stripe.Invoice;
-        const subId = inv.subscription as string | null;
+        const subId = subscriptionIdOf(inv);
         if (!subId) break;
-        const { data: sub } = await admin
-          .from("subscriptions")
-          .select("workspace_id")
-          .eq("stripe_subscription_id", subId)
-          .maybeSingle();
+        const sub = await must(
+          "subscription lookup",
+          admin
+            .from("subscriptions")
+            .select("workspace_id")
+            .eq("stripe_subscription_id", subId)
+            .maybeSingle(),
+        );
         if (!sub?.workspace_id) break;
         assertTestModeWorkspace(env, sub.workspace_id);
         // Grace period: no page action on a failed payment — Stripe retries and
@@ -705,17 +897,24 @@ Deno.serve(async (req) => {
           `[stripe-webhook] charge ${charge.id} refunded ${charge.amount_refunded}/${charge.amount}` +
             ` for workspace ${workspace_id ?? "unknown"}`,
         );
-        await logBilling(admin, workspace_id, "charge_refunded", event.id, {
-          charge: charge.id,
-          amount: charge.amount,
-          amount_refunded: charge.amount_refunded,
-          currency: charge.currency,
-          fully_refunded: fullyRefunded,
-          // A full refund means the period was not paid for after all. Flag it
-          // for review rather than revoking automatically — a goodwill refund
-          // on an otherwise-active subscription is a normal thing to do.
-          severity: fullyRefunded ? "needs_human" : "info",
-        });
+        await logBilling(
+          admin,
+          workspace_id,
+          "charge_refunded",
+          event.id,
+          {
+            charge: charge.id,
+            amount: charge.amount,
+            amount_refunded: charge.amount_refunded,
+            currency: charge.currency,
+            fully_refunded: fullyRefunded,
+            // A full refund means the period was not paid for after all. Flag it
+            // for review rather than revoking automatically — a goodwill refund
+            // on an otherwise-active subscription is a normal thing to do.
+            severity: fullyRefunded ? "needs_human" : "info",
+          },
+          { required: true },
+        );
         break;
       }
       case "charge.dispute.created": {
@@ -738,16 +937,23 @@ Deno.serve(async (req) => {
             `(${dispute.amount} ${dispute.currency}, reason "${dispute.reason}") ` +
             `for workspace ${workspace_id ?? "unknown"} — needs a human before the evidence deadline.`,
         );
-        await logBilling(admin, workspace_id, "charge_disputed", event.id, {
-          dispute: dispute.id,
-          charge: chargeId,
-          amount: dispute.amount,
-          currency: dispute.currency,
-          reason: dispute.reason,
-          status: dispute.status,
-          evidence_due_by: dispute.evidence_details?.due_by ?? null,
-          severity: "needs_human",
-        });
+        await logBilling(
+          admin,
+          workspace_id,
+          "charge_disputed",
+          event.id,
+          {
+            dispute: dispute.id,
+            charge: chargeId,
+            amount: dispute.amount,
+            currency: dispute.currency,
+            reason: dispute.reason,
+            status: dispute.status,
+            evidence_due_by: dispute.evidence_details?.due_by ?? null,
+            severity: "needs_human",
+          },
+          { required: true },
+        );
         break;
       }
       case "customer.subscription.deleted": {
@@ -759,16 +965,22 @@ Deno.serve(async (req) => {
         assertTestModeWorkspace(env, workspace_id);
         if (addonKey && isAddonKey(addonKey) && workspace_id) {
           if (addonKey.startsWith("affiliate")) {
-            await admin
-              .from("workspace_affiliate_settings")
-              .update({ addon_status: "canceled" })
-              .eq("workspace_id", workspace_id);
+            await must(
+              "affiliate add-on cancellation",
+              admin
+                .from("workspace_affiliate_settings")
+                .update({ addon_status: "canceled" })
+                .eq("workspace_id", workspace_id),
+            );
           } else {
-            await admin
-              .from("addon_requests")
-              .update({ status: "canceled" })
-              .eq("workspace_id", workspace_id)
-              .eq("addon_key", addonKey);
+            await must(
+              "add-on cancellation",
+              admin
+                .from("addon_requests")
+                .update({ status: "canceled" })
+                .eq("workspace_id", workspace_id)
+                .eq("addon_key", addonKey),
+            );
           }
           await logBilling(admin, workspace_id, "feature_addon_canceled", event.id, {
             addon_key: addonKey,
@@ -776,34 +988,25 @@ Deno.serve(async (req) => {
           break;
         }
         if (sub.metadata?.page_addon === "1" && workspace_id) {
-          await admin.from("workspaces").update({ page_limit_addon: 0 }).eq("id", workspace_id);
+          await must(
+            "page add-on cancellation",
+            admin.from("workspaces").update({ page_limit_addon: 0 }).eq("id", workspace_id),
+          );
           await logBilling(admin, workspace_id, "page_addon_canceled", event.id, {});
           break;
         }
-        await admin
-          .from("subscriptions")
-          .update({ status: "canceled", cancel_at_period_end: false })
-          .eq("stripe_subscription_id", sub.id);
+        await must(
+          "subscription cancellation",
+          admin
+            .from("subscriptions")
+            .update({ status: "canceled", cancel_at_period_end: false })
+            .eq("stripe_subscription_id", sub.id),
+        );
         if (workspace_id) {
-          // An old subscription ending after the owner resubscribed: record it
-          // (above), but the workspace keeps the status the new one gives it.
-          const current = await otherPayingPlan(admin, workspace_id, sub.id);
-          if (current) {
-            await logBilling(admin, workspace_id, "stale_subscription_event_ignored", event.id, {
-              subscription: sub.id,
-              status: "canceled",
-              current_subscription: current,
-            });
-            break;
-          }
-          await admin
-            .from("workspaces")
-            .update({ subscription_status: "canceled" })
-            .eq("id", workspace_id);
-          // Paid period is over: suspend publication, keep the content. The
-          // rows (and their slugs/URLs) survive so payment restores everything.
-          const suspended = await suspendPages(admin, workspace_id);
-          await logBilling(admin, workspace_id, "subscription_canceled", event.id, { suspended });
+          await syncWorkspace(admin, stripe, workspace_id, sub, event);
+          await logBilling(admin, workspace_id, "subscription_canceled", event.id, {
+            subscription: sub.id,
+          });
         }
         break;
       }
