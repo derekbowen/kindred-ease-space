@@ -137,6 +137,10 @@ live build, which never reads the bucket):
 
 - [ ] `20261001000100_template_downloads_bucket.sql` (PRIVATE `template-downloads` bucket, 50 MB zip limit; platform admins may list and upload, nobody else has any access — buyers get a signed URL from `template-download`. Verify: `select public from storage.buckets where id = 'template-downloads'` → `false`)
 
+Billing corrections (independent of the app and webhook deploys, in either order):
+
+- [ ] `20261231000000_private_grant_notes.sql` (members keep reading that their workspace has a grant, but no longer who granted it or why, in the grants table or in the billing history; ten rows of `true`. Its rollback is security-regressive)
+
 Then run the combined post-migration verification in `supabase/rollback/README.md`.
 
 Why all of them first:
