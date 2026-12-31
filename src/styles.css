@@ -148,3 +148,14 @@
     color: var(--color-foreground);
   }
 }
+
+/*
+ * The "Chat with us" widget (src/components/ChatWidget.tsx) adds these two
+ * elements itself. While <html> carries the attribute — a path a customer
+ * owns, or the password form — they are hidden. !important beats the inline
+ * display the widget sets on them when it opens and closes.
+ */
+html[data-chat-widget-hidden] #rst-chat-btn,
+html[data-chat-widget-hidden] #rst-chat-box {
+  display: none !important;
+}

@@ -19,6 +19,7 @@ import { authEventNavigation, authLandingFromHash } from "@/lib/auth-landing";
 import { I18nProvider } from "@/lib/i18n";
 import { canonicalUrl } from "@/lib/canonical";
 import { Toaster } from "@/components/ui/sonner";
+import { ChatWidget } from "@/components/ChatWidget";
 import {
   isTenantSurfacePath,
   tenantHeadTags,
@@ -213,6 +214,9 @@ function RootComponent() {
         {/* Global toast host — without this, every toast.success/error in the app
             is silently dropped, making forms (login, signup, onboarding) look dead. */}
         <Toaster richColors position="top-center" />
+        {/* "Chat with us" — platform pages only; it hides itself on paths a
+            customer owns (src/lib/chat-widget.ts). */}
+        <ChatWidget />
       </I18nProvider>
     </QueryClientProvider>
   );
