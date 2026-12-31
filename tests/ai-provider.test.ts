@@ -12,7 +12,7 @@
  * headers, 401, 429, 500/503, network error, non-JSON 200):
  *   - the typed result (ok / kind / sent / usage) the spend flow settles on;
  *   - every request carries an allowlisted model, the route's
- *     max_output_tokens, store:false, reasoning.effort "minimal", and NO
+ *     max_output_tokens, store:false, reasoning.effort "none", and NO
  *     temperature / top_p; structured routes carry text.format json_schema
  *     strict with the schema;
  *   - the client is pinned (baseURL, no retries: exactly one request per
@@ -87,7 +87,7 @@ function responseObject(parts: Array<Record<string, unknown>>, extra: Record<str
     object: "response",
     created_at: 1_700_000_000,
     status: "completed",
-    model: "gpt-5-nano",
+    model: "gpt-6-luna",
     output: [
       { type: "reasoning", id: "rs_1", summary: [] },
       { type: "message", id: "msg_1", role: "assistant", status: "completed", content: parts },
@@ -117,7 +117,7 @@ const logs: string[] = [];
 const log = (l: string) => logs.push(l);
 const base = {
   apiKey: KEY,
-  model: "gpt-5-nano" as const,
+  model: "gpt-6-luna" as const,
   instructions: "You write pages.",
   input: "Write a page about boats.",
   maxOutputTokens: 6000,
@@ -149,10 +149,10 @@ console.log("\n=== success: text ===");
   t("POST to the pinned base URL /responses (env OPENAI_BASE_URL ignored)", c.method === "POST" && c.url === `${OPENAI_API_BASE_URL}/responses`, c.url);
   t("bearer auth with the given key", c.headers.get("authorization") === `Bearer ${KEY}`);
   t("no organization / project header from the environment", !c.headers.has("openai-organization") && !c.headers.has("openai-project"));
-  t("the allowlisted model is sent", c.body.model === "gpt-5-nano");
+  t("the allowlisted model is sent", c.body.model === "gpt-6-luna");
   t("max_output_tokens is the caller's route limit", c.body.max_output_tokens === 6000);
   t("store: false", c.body.store === false);
-  t("reasoning.effort is minimal", c.body.reasoning?.effort === "minimal" && AI_REASONING_EFFORT === "minimal");
+  t("reasoning.effort is none", c.body.reasoning?.effort === "none" && AI_REASONING_EFFORT === "none");
   t("no temperature or top_p for a reasoning model", !("temperature" in c.body) && !("top_p" in c.body));
   t("instructions and input are passed through", c.body.instructions === "You write pages." && c.body.input === "Write a page about boats.");
   t("no text.format on a plain-text route", c.body.text === undefined);
@@ -244,7 +244,7 @@ console.log("\n=== HTTP errors: typed, one request (no retries), no provider pro
   t("400 → kind bad_request", !bad.ok && bad.kind === "bad_request" && bad.httpStatus === 400);
   t("…a logged message is redacted (the key never appears)", logs.length === 1 && !logs[0]!.includes(KEY) && logs[0]!.includes("[redacted"), logs.join(" | "));
 
-  reset(() => jsonResponse(429, errBody("Rate limit reached for gpt-5-nano", "requests", "rate_limit_exceeded"), { "retry-after": "0" }));
+  reset(() => jsonResponse(429, errBody("Rate limit reached for gpt-6-luna", "requests", "rate_limit_exceeded"), { "retry-after": "0" }));
   const limited = await callOpenAI({ ...base });
   t("429 → kind rate_limited, exactly ONE request (maxRetries 0)", !limited.ok && limited.kind === "rate_limited" && captured.length === 1, `${captured.length} requests`);
 
@@ -309,7 +309,7 @@ console.log("\n=== who pays: every provider outcome onto the two books (settleIn
   const { settleInputFor, REJECTED_BEFORE_GENERATION } = await import("../src/lib/ai/spend.server");
   const errBody = { error: { message: "no", type: "invalid_request_error", code: "x", param: null } };
   type Row = { label: string; run: () => Promise<any>; check?: string | null; outcome: "ok" | "failed"; cost: "zero" | "priced" | "unknown" };
-  const pricedUsage = pricing.costMicrosForUsage("gpt-5-nano", { inputTokens: 812, cachedInputTokens: 100, outputTokens: 1204 });
+  const pricedUsage = pricing.costMicrosForUsage("gpt-6-luna", { inputTokens: 812, cachedInputTokens: 100, outputTokens: 1204 });
   const rows: Row[] = [
     { label: "delivered with usage", run: () => { reset(() => jsonResponse(200, responseObject([text("fine")]))); return callOpenAI({ ...base }); }, outcome: "ok", cost: "priced" },
     { label: "delivered without usage", run: () => { reset(() => jsonResponse(200, responseObject([text("fine")], { usage: undefined }))); return callOpenAI({ ...base }); }, outcome: "ok", cost: "unknown" },
@@ -344,7 +344,7 @@ console.log("\n=== who pays: every provider outcome onto the two books (settleIn
   ];
   for (const row of rows) {
     const r = await row.run();
-    const si = settleInputFor("gpt-5-nano", r, row.check ?? null);
+    const si = settleInputFor("gpt-6-luna", r, row.check ?? null);
     const costOk = row.cost === "zero" ? si.costMicros === 0 : row.cost === "unknown" ? si.costMicros === null : si.costMicros === pricedUsage;
     const creditsOk =
       si.costMicros === null ? si.credits === null : row.outcome === "ok" ? si.credits === pricing.creditsForCostMicros(si.costMicros) : si.credits === 0;
@@ -354,7 +354,7 @@ console.log("\n=== who pays: every provider outcome onto the two books (settleIn
       JSON.stringify({ kind: (r as any).kind, http: (r as any).httpStatus, si: { ...si, usage: undefined } }),
     );
   }
-  const unsent = settleInputFor("gpt-5-nano", { ok: false, kind: "network", detail: null, sent: false, usage: null, httpStatus: null, requestId: null }, null);
+  const unsent = settleInputFor("gpt-6-luna", { ok: false, kind: "network", detail: null, sent: false, usage: null, httpStatus: null, requestId: null }, null);
   t("a request that never left → refunded, platform zero, error not_sent", unsent.outcome === "failed" && unsent.costMicros === 0 && unsent.error === "not_sent");
   t("the rejection set is exactly 400/401/403/404/409/422/429", [...REJECTED_BEFORE_GENERATION].sort((a, b) => a - b).join() === "400,401,403,404,409,422,429");
   const deno = read("supabase/functions/_shared/openai.ts");
@@ -392,9 +392,9 @@ console.log("\n=== programming errors are refused before anything is sent ===");
 
 console.log("\n=== key check: zero-token models.retrieve ===");
 {
-  reset(() => jsonResponse(200, { id: "gpt-5-nano", object: "model", created: 1, owned_by: "system" }));
+  reset(() => jsonResponse(200, { id: "gpt-6-luna", object: "model", created: 1, owned_by: "system" }));
   const ok = await verifyOpenAiKey(KEY, transport);
-  t("a valid key → ok, via GET /models/gpt-5-nano", ok.ok && captured.length === 1 && captured[0]!.method === "GET" && captured[0]!.url === `${OPENAI_API_BASE_URL}/models/gpt-5-nano`, captured[0]?.url);
+  t("a valid key → ok, via GET /models/gpt-6-luna", ok.ok && captured.length === 1 && captured[0]!.method === "GET" && captured[0]!.url === `${OPENAI_API_BASE_URL}/models/gpt-6-luna`, captured[0]?.url);
   t("…no generation endpoint is touched (nothing is spent)", captured.every((c) => !c.url.includes("/responses")));
   reset(() => jsonResponse(401, { error: { message: "Incorrect API key provided: sk-test-****wxyz", type: "invalid_request_error", code: "invalid_api_key" } }));
   const bad = await verifyOpenAiKey(KEY, transport);
@@ -425,10 +425,10 @@ console.log("\n=== route table, model policy, pricing ===");
   t("every route is in the table and nothing else is", AI_ROUTES.length === 7 && AI_ROUTES.every((r) => r in AI_ROUTE_LIMITS));
   t("the table is frozen (a caller cannot raise a limit at run time)", Object.isFrozen(AI_ROUTE_LIMITS) && Object.isFrozen(AI_ROUTE_LIMITS.page_generation));
   t("add_meta is capped at 20 pages per action", ADD_META_MAX_PAGES === 20);
-  t("the allowlist is exactly gpt-5-nano and gpt-5-mini", JSON.stringify(AI_MODELS) === JSON.stringify(["gpt-5-nano", "gpt-5-mini"]));
-  t("the default is gpt-5-nano (standard)", AI_DEFAULT_MODEL === "gpt-5-nano" && modelForTier("standard") === "gpt-5-nano");
-  t("premium is gpt-5-mini", modelForTier("premium") === "gpt-5-mini");
-  t("only page generation offers premium", routeModel("page_generation", "premium") === "gpt-5-mini" && (() => {
+  t("the allowlist is exactly gpt-6-luna and gpt-6.1-terra", JSON.stringify(AI_MODELS) === JSON.stringify(["gpt-6-luna", "gpt-6.1-terra"]));
+  t("the default is gpt-6-luna (standard)", AI_DEFAULT_MODEL === "gpt-6-luna" && modelForTier("standard") === "gpt-6-luna");
+  t("premium is gpt-6.1-terra", modelForTier("premium") === "gpt-6.1-terra");
+  t("only page generation offers premium", routeModel("page_generation", "premium") === "gpt-6.1-terra" && (() => {
     try {
       routeModel("seo_coach", "premium");
       return false;
@@ -448,13 +448,13 @@ console.log("\n=== route table, model policy, pricing ===");
   t("page generation's timeout stays below the 180 s stale window", AI_ROUTE_LIMITS.page_generation.timeoutMs < 180_000);
 
   const P = pricing.MODEL_PRICES_MICROS_PER_1M;
-  t("gpt-5-nano: $0.05 / $0.005 / $0.40 per 1M", P["gpt-5-nano"].input === 50_000 && P["gpt-5-nano"].cachedInput === 5_000 && P["gpt-5-nano"].output === 400_000);
-  t("gpt-5-mini: $0.25 / $0.025 / $2.00 per 1M", P["gpt-5-mini"].input === 250_000 && P["gpt-5-mini"].cachedInput === 25_000 && P["gpt-5-mini"].output === 2_000_000);
-  t("the unknown-model row is the most expensive allowlisted model", JSON.stringify(P.default) === JSON.stringify(P["gpt-5-mini"]) && JSON.stringify(pricing.priceFor("something-else")) === JSON.stringify(P["gpt-5-mini"]));
-  t("cost math: 1M nano output tokens = $0.40", pricing.costMicrosForUsage("gpt-5-nano", { inputTokens: 0, outputTokens: 1_000_000 }) === 400_000);
-  t("cost math: cached input at the cached rate", pricing.costMicrosForUsage("gpt-5-mini", { inputTokens: 1_000_000, cachedInputTokens: 1_000_000, outputTokens: 0 }) === 25_000);
-  t("cost rounds up (never under-counts)", pricing.costMicrosForUsage("gpt-5-nano", { inputTokens: 1, outputTokens: 0 }) === 1);
-  t("max cost = all input uncached + every output token", pricing.maxCostMicros("gpt-5-nano", 10_000, 6000) === Math.ceil((10_000 * 50_000 + 6000 * 400_000) / 1_000_000));
+  t("gpt-6-luna: $0.125 (cache write) / $0.01 / $0.50 per 1M", P["gpt-6-luna"].input === 125_000 && P["gpt-6-luna"].cachedInput === 10_000 && P["gpt-6-luna"].output === 500_000);
+  t("gpt-6.1-terra: $1.25 (cache write) / $0.05 / $5.00 per 1M", P["gpt-6.1-terra"].input === 1_250_000 && P["gpt-6.1-terra"].cachedInput === 50_000 && P["gpt-6.1-terra"].output === 5_000_000);
+  t("the unknown-model row is the most expensive allowlisted model", JSON.stringify(P.default) === JSON.stringify(P["gpt-6.1-terra"]) && JSON.stringify(pricing.priceFor("something-else")) === JSON.stringify(P["gpt-6.1-terra"]));
+  t("cost math: 1M luna output tokens = $0.50", pricing.costMicrosForUsage("gpt-6-luna", { inputTokens: 0, outputTokens: 1_000_000 }) === 500_000);
+  t("cost math: cached input at the cached rate", pricing.costMicrosForUsage("gpt-6.1-terra", { inputTokens: 1_000_000, cachedInputTokens: 1_000_000, outputTokens: 0 }) === 50_000);
+  t("cost rounds up (never under-counts)", pricing.costMicrosForUsage("gpt-6-luna", { inputTokens: 1, outputTokens: 0 }) === 1);
+  t("max cost = all input uncached + every output token", pricing.maxCostMicros("gpt-6-luna", 10_000, 6000) === Math.ceil((10_000 * 125_000 + 6000 * 500_000) / 1_000_000));
   t("credits: ceil(cost × 5 ÷ 10000), min 1, 0 for 0", pricing.creditsForCostMicros(2900) === 2 && pricing.creditsForCostMicros(1) === 1 && pricing.creditsForCostMicros(0) === 0);
   const src = read("src/lib/ai-pricing.ts");
   t("the price source is recorded", /developers\.openai\.com\/api\/docs\/pricing/.test(src));
@@ -462,7 +462,7 @@ console.log("\n=== route table, model policy, pricing ===");
 
   // The Deno mirror (daily briefing) must price identically.
   const deno = read("supabase/functions/_shared/ai-pricing.ts");
-  for (const m of ["gpt-5-nano", "gpt-5-mini"] as const) {
+  for (const m of ["gpt-6-luna", "gpt-6.1-terra"] as const) {
     const re = new RegExp(`"${m}": \\{ input: ${P[m].input.toLocaleString("en-US").replace(/,/g, "_")}, cachedInput: ${P[m].cachedInput.toLocaleString("en-US").replace(/,/g, "_")}, output: ${P[m].output.toLocaleString("en-US").replace(/,/g, "_")} \\}`);
     t(`the Deno pricing mirror carries the same ${m} row`, re.test(deno), re.source);
   }

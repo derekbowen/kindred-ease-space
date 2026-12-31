@@ -26,7 +26,8 @@
  *
  * AI_CHAIN is the migration chain the spend SQL runs on, in apply order:
  * the entitlement grants (20260918000000, production), 000600, 000700 (the
- * internal-unlimited predicate ai_reserve reads) and 000800.
+ * internal-unlimited predicate ai_reserve reads), 000800 and 20261231000100 (the
+ * models OpenAI serves now).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -37,13 +38,14 @@ export const MIGRATION_GRANTS = "supabase/migrations/20260918000000_entitlement_
 export const MIGRATION_600 = "supabase/migrations/20260924000600_generation_settlement_and_reservations.sql";
 export const MIGRATION_700 = "supabase/migrations/20260924000700_grant_supersedes_trial.sql";
 export const MIGRATION_800 = "supabase/migrations/20260925000800_ai_spend_reservations.sql";
+export const MIGRATION_MODELS = "supabase/migrations/20261231000100_ai_model_replacement.sql";
 export const MIGRATION_930 = "supabase/migrations/20260925000930_founder_internal_unlimited.sql";
 export const ROLLBACK_700 = "supabase/rollback/20260924000700_grant_supersedes_trial_rollback.sql";
 export const ROLLBACK_800 = "supabase/rollback/20260925000800_ai_spend_reservations_rollback.sql";
 export const ROLLBACK_930 = "supabase/rollback/20260925000930_founder_internal_unlimited_rollback.sql";
 
 /** The chain the AI spend SQL runs on, in apply order (after SUPABASE_STUBS). */
-export const AI_CHAIN = [MIGRATION_GRANTS, MIGRATION_600, MIGRATION_700, MIGRATION_800] as const;
+export const AI_CHAIN = [MIGRATION_GRANTS, MIGRATION_600, MIGRATION_700, MIGRATION_800, MIGRATION_MODELS] as const;
 
 export const readRepo = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
 

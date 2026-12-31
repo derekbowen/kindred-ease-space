@@ -40,6 +40,7 @@ import { PGlite } from "@electric-sql/pglite";
 import {
   AI_CHAIN,
   MIGRATION_800,
+  MIGRATION_MODELS,
   PRODUCTION_INDEXES,
   ROLLBACK_800,
   SUPABASE_STUBS,
@@ -126,7 +127,7 @@ const reserveArgs = (o: Record<string, unknown> = {}) => ({
   _user_id: MEMBER,
   _feature: "seo_coach",
   _source: "seo_coach",
-  _model: "gpt-5-nano",
+  _model: "gpt-6-luna",
   _max_input_tokens: 1000,
   _max_output_tokens: 1200,
   _max_cost_micros: 3000,
@@ -238,7 +239,7 @@ console.log("\n=== the chain loads (20260918 → 000600 → 000700 → 000800), 
     /\(reason, ref_type, ref_id\)/.test(grantIdx.def) && !/workspace_id/.test(grantIdx.def) && /delta > 0/.test(grantIdx.def),
     grantIdx.def,
   );
-  for (const rel of AI_CHAIN.slice(0, -1)) {
+  for (const rel of AI_CHAIN.slice(0, -2)) {
     const rows = await applyScript(rel);
     t(`${rel.split("/").pop()} applies and verifies`, rows.length > 0 && rows.every((r) => r.ok === true), JSON.stringify(rows.filter((r) => r.ok !== true)));
   }
@@ -248,6 +249,8 @@ console.log("\n=== the chain loads (20260918 → 000600 → 000700 → 000800), 
   t("every 000800 verification row reads true", bad.length === 0, JSON.stringify(bad));
   const second = await applyScript(MIGRATION_800);
   t("re-running 000800 is harmless", second.length === first.length && second.every((r) => r.ok === true), JSON.stringify(second.filter((r) => r.ok !== true)));
+  const models = await applyScript(MIGRATION_MODELS);
+  t("the model replacement applies and verifies", models.length === 5 && models.every((r) => r.ok === true), JSON.stringify(models));
   const jobs = await db.query<{ n: number }>("SELECT count(*)::int AS n FROM cron.job WHERE jobname = 'ai-reap-stale-reservations'");
   t("exactly one reaper job after a re-run", jobs.rows[0]!.n === 1);
   const s = await one<any>("SELECT * FROM public.ai_platform_settings");

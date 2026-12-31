@@ -5,7 +5,7 @@
 // src/lib/ai/openai.server.ts:
 //   - baseURL, organization, project, admin key, webhook secret pinned, so no
 //     environment variable can redirect the key; maxRetries 0; logger off;
-//   - store: false, reasoning.effort "minimal", no temperature / top_p;
+//   - store: false, reasoning.effort "none", no temperature / top_p;
 //   - max_output_tokens and the timeout from BRIEFING_LIMITS, which mirror
 //     the daily_briefing row of the Worker's route table (1000 / 60 s);
 //   - Structured Outputs (text.format json_schema, strict);
@@ -18,7 +18,7 @@
 import OpenAI, { APIConnectionError, APIConnectionTimeoutError, APIError, APIUserAbortError } from "npm:openai@7.23.0";
 
 export const OPENAI_API_BASE_URL = "https://api.openai.com/v1";
-export const BRIEFING_MODEL = "gpt-5-nano";
+export const BRIEFING_MODEL = "gpt-6-luna";
 export const BRIEFING_LIMITS = { maxOutputTokens: 1000, timeoutMs: 60_000 } as const;
 
 export type Usage = { inputTokens: number; cachedInputTokens: number; outputTokens: number; reasoningTokens: number };
@@ -81,7 +81,7 @@ export async function callOpenAIStructured(opts: {
         input: opts.input,
         max_output_tokens: BRIEFING_LIMITS.maxOutputTokens,
         store: false,
-        reasoning: { effort: "minimal" },
+        reasoning: { effort: "none" },
         text: { format: { type: "json_schema", name: opts.format.name, schema: opts.format.schema, strict: true } },
       },
       { signal },

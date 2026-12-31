@@ -25,7 +25,7 @@ import { assertFeatureAvailable } from "@/lib/features.server";
  * Every AI call here goes through the one spend flow (runMeteredAiCall):
  * a hold of the maximum cost before the call, settlement at the actual cost
  * after it, the route's hard limits (add_meta 800 tokens / 30 s per page,
- * fix_thin_page 3000 / 90 s, add_internal_links 4000 / 90 s), gpt-5-nano.
+ * fix_thin_page 3000 / 90 s, add_internal_links 4000 / 90 s), gpt-6-luna.
  * create_city_page is a page GENERATION and runs through the shared
  * generation core (runQuickPage): the pause switch, the daily-cap slot, who
  * pays, the spend hold and an idempotent request id apply to it exactly as

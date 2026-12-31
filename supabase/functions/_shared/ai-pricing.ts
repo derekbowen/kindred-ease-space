@@ -1,6 +1,6 @@
 // Deno mirror of src/lib/ai-pricing.ts, for the one Supabase function that
 // makes OpenAI requests (coach-briefing-cron). OpenAI list prices, Standard
-// tier, verified 2026-09-25 at https://developers.openai.com/api/docs/pricing.
+// tier, verified 2026-12-31 at https://developers.openai.com/api/docs/pricing.
 // USD micros (1 USD = 1_000_000) per 1M tokens. tests/ai-provider.test.ts
 // checks these rows are identical to the Worker's table.
 //
@@ -10,10 +10,10 @@
 export type ModelPrice = { input: number; cachedInput: number; output: number };
 
 export const MODEL_PRICES_MICROS_PER_1M: Record<string, ModelPrice> = {
-  "gpt-5-nano": { input: 50_000, cachedInput: 5_000, output: 400_000 },
-  "gpt-5-mini": { input: 250_000, cachedInput: 25_000, output: 2_000_000 },
+  "gpt-6-luna": { input: 125_000, cachedInput: 10_000, output: 500_000 },
+  "gpt-6.1-terra": { input: 1_250_000, cachedInput: 50_000, output: 5_000_000 },
   // Unknown model: priced as the most expensive allowlisted one.
-  default: { input: 250_000, cachedInput: 25_000, output: 2_000_000 },
+  default: { input: 1_250_000, cachedInput: 50_000, output: 5_000_000 },
 };
 
 export function priceFor(model: string): ModelPrice {

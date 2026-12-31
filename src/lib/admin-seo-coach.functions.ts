@@ -231,7 +231,7 @@ export const SEO_COACH_UNAVAILABLE_MESSAGE = "The SEO Coach is not available for
 
 /**
  * One SEO-coach turn through the one spend flow (route seo_coach: 1200
- * output tokens, 60 s, gpt-5-nano). Membership is checked first, then the
+ * output tokens, 60 s, gpt-6-luna). Membership is checked first, then the
  * availability gate (internal workspaces only), both before the key is read
  * or anything is reserved; every refusal and failure comes back as
  * { ok: false, error } with a fixed customer sentence; provider and database

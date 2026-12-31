@@ -97,10 +97,10 @@ for (const source of ["platform", "byok"] as const) {
   const opts = pageGenerationModelOptions(source);
   t(
     `${source}: exactly the allowlist, standard then premium`,
-    opts.map((o) => `${o.tier}:${o.model}`).join() === "standard:gpt-5-nano,premium:gpt-5-mini" && opts.every((o) => (AI_MODELS as readonly string[]).includes(o.model)),
+    opts.map((o) => `${o.tier}:${o.model}`).join() === "standard:gpt-6-luna,premium:gpt-6.1-terra" && opts.every((o) => (AI_MODELS as readonly string[]).includes(o.model)),
     JSON.stringify(opts),
   );
-  t(`${source}: labels name the model and the tier`, opts.map((o) => o.label).join(" | ") === "GPT-5 nano (Standard) | GPT-5 mini (Premium)", opts.map((o) => o.label).join(" | "));
+  t(`${source}: labels name the model and the tier`, opts.map((o) => o.label).join(" | ") === "GPT-6 Luna (Standard) | GPT-6.1 Terra (Premium)", opts.map((o) => o.label).join(" | "));
   t(`${source}: exactly one default, standard`, opts.filter((o) => o.isDefault).map((o) => o.tier).join() === "standard");
   t(`${source}: every hint is a customer sentence`, opts.every((o) => isCustomerSentence(o.hint)), opts.map((o) => o.hint).join(" | "));
   for (const o of opts) {
@@ -218,7 +218,7 @@ console.log("\n=== the endpoint ===");
     "the input is strict: a workspace id only",
     GetAvailableAiModelsInputSchema.safeParse({ workspaceId: WS }).success &&
       !GetAvailableAiModelsInputSchema.safeParse({ workspaceId: WS, provider: "openai" }).success &&
-      !GetAvailableAiModelsInputSchema.safeParse({ workspaceId: WS, model: "gpt-5-mini" }).success &&
+      !GetAvailableAiModelsInputSchema.safeParse({ workspaceId: WS, model: "gpt-6.1-terra" }).success &&
       !GetAvailableAiModelsInputSchema.safeParse({ workspaceId: "not-a-uuid" }).success &&
       !GetAvailableAiModelsInputSchema.safeParse({}).success,
   );

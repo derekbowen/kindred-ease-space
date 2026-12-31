@@ -6,9 +6,11 @@ import { AI_MODELS, type AiModelId } from "@/lib/ai/models";
  * in. Pure (env reads only) so it runs in the Worker and in tests alike.
  *
  * Source: https://developers.openai.com/api/docs/pricing — Standard tier,
- * verified 2026-09-25:
- *   gpt-5-nano  input $0.05 / cached input $0.005 / output $0.40  per 1M tokens
- *   gpt-5-mini  input $0.25 / cached input $0.025 / output $2.00  per 1M tokens
+ * verified 2026-12-31 (prompts up to 272K input tokens, the most ai_reserve allows):
+ *   gpt-6-luna     input $0.10 / cached $0.01 / cache write $0.125 / output $0.50  per 1M tokens
+ *   gpt-6.1-terra  input $1.00 / cached $0.05 / cache write $1.25  / output $5.00  per 1M tokens
+ * `input` below is the cache-WRITE rate: either may apply to an uncached token,
+ * and a hold must never be smaller than the bill.
  * Reasoning tokens are billed as output tokens. The Deno mirror used by the
  * daily briefing (supabase/functions/_shared/ai-pricing.ts) carries the same
  * numbers; tests/ai-provider.test.ts keeps the two identical.
@@ -20,18 +22,18 @@ import { AI_MODELS, type AiModelId } from "@/lib/ai/models";
  */
 
 export const AI_PRICE_SOURCE =
-  "https://developers.openai.com/api/docs/pricing (Standard tier, verified 2026-09-25)";
+  "https://developers.openai.com/api/docs/pricing (Standard tier, verified 2026-12-31)";
 
 /** USD micros (1 USD = 1_000_000) per 1M tokens. */
 export type ModelPrice = { input: number; cachedInput: number; output: number };
 
 export const MODEL_PRICES_MICROS_PER_1M: Readonly<Record<AiModelId | "default", ModelPrice>> =
   Object.freeze({
-    "gpt-5-nano": Object.freeze({ input: 50_000, cachedInput: 5_000, output: 400_000 }),
-    "gpt-5-mini": Object.freeze({ input: 250_000, cachedInput: 25_000, output: 2_000_000 }),
+    "gpt-6-luna": Object.freeze({ input: 125_000, cachedInput: 10_000, output: 500_000 }),
+    "gpt-6.1-terra": Object.freeze({ input: 1_250_000, cachedInput: 50_000, output: 5_000_000 }),
     // An unknown model is priced as the most expensive allowlisted one, so a
     // mistake can only ever over-reserve, never under-reserve.
-    default: Object.freeze({ input: 250_000, cachedInput: 25_000, output: 2_000_000 }),
+    default: Object.freeze({ input: 1_250_000, cachedInput: 50_000, output: 5_000_000 }),
   });
 
 function positiveFromEnv(name: string, fallback: number): number {

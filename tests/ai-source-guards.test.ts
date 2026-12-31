@@ -143,8 +143,8 @@ const ROUTES: Array<{ fn: string; schema: any; base: Record<string, unknown>; ti
   },
 ];
 const FORBIDDEN: Record<string, unknown> = {
-  model: "gpt-5-mini",
-  models: ["gpt-5-mini"],
+  model: "gpt-6.1-terra",
+  models: ["gpt-6.1-terra"],
   max_output_tokens: 100_000,
   maxOutputTokens: 100_000,
   max_tokens: 100_000,
@@ -178,7 +178,7 @@ for (const r of ROUTES) {
       r.schema.safeParse({ ...r.base, quality: "premium" }).success &&
         r.schema.parse(r.base).quality === "standard" &&
         !r.schema.safeParse({ ...r.base, quality: "ultra" }).success &&
-        !r.schema.safeParse({ ...r.base, quality: "gpt-5-mini" }).success,
+        !r.schema.safeParse({ ...r.base, quality: "gpt-6.1-terra" }).success,
     );
   } else {
     t(
@@ -191,7 +191,7 @@ t(
   "seoCoachChat: a message carrying a model is rejected",
   !SeoCoachInputSchema.safeParse({
     workspaceId: WS,
-    messages: [{ role: "user", content: "hi", model: "gpt-5-mini" }],
+    messages: [{ role: "user", content: "hi", model: "gpt-6.1-terra" }],
   }).success,
 );
 t(
@@ -371,10 +371,10 @@ for (const route of AI_ROUTES) {
     }
   })();
   t(
-    `${route}: ${route === "page_generation" ? "premium maps to gpt-5-mini" : "premium is not offered (throws, never a silent upgrade)"}`,
-    route === "page_generation" ? premium === "gpt-5-mini" : premium === null,
+    `${route}: ${route === "page_generation" ? "premium maps to gpt-6.1-terra" : "premium is not offered (throws, never a silent upgrade)"}`,
+    route === "page_generation" ? premium === "gpt-6.1-terra" : premium === null,
   );
-  t(`${route}: standard is gpt-5-nano`, routeModel(route) === "gpt-5-nano");
+  t(`${route}: standard is gpt-6-luna`, routeModel(route) === "gpt-6-luna");
   t(`${route}: the limits are frozen`, Object.isFrozen(AI_ROUTE_LIMITS[route]));
 }
 {
@@ -417,11 +417,11 @@ for (const route of AI_ROUTES) {
       allCalls.every((c) => !/\bmodel:|maxOutputTokens|timeoutMs|temperature/.test(c.args)),
     `${allCalls.length} call sites`,
   );
-  const sql = read("supabase/migrations/20260925000800_ai_spend_reservations.sql");
+  const sql = read("supabase/migrations/20261231000100_ai_model_replacement.sql");
   t(
     "the database enforces the same allowlist and output ceiling",
-    /CONSTRAINT ai_spend_model_check CHECK \(model IN \('gpt-5-nano','gpt-5-mini'\)\)/.test(sql) &&
-      /IF _model NOT IN \('gpt-5-nano','gpt-5-mini'\) THEN/.test(sql) &&
+    /CHECK \(model IN \('gpt-6-luna','gpt-6\.1-terra',/.test(sql) &&
+      /IF _model NOT IN \('gpt-6-luna','gpt-6.1-terra'\) THEN/.test(sql) &&
       /_max_output_tokens > 6000/.test(sql),
   );
 }
@@ -785,10 +785,10 @@ console.log("\n=== Supabase functions: only the daily briefing can spend ===");
       /logLevel: "off",/.test(wrapper),
   );
   t(
-    "every briefing request carries its own abort signal, store off and minimal reasoning",
+    "every briefing request carries its own abort signal, store off and no reasoning",
     /\{ signal \}/.test(wrapper) &&
       /store: false,/.test(wrapper) &&
-      /reasoning: \{ effort: "minimal" \},/.test(wrapper),
+      /reasoning: \{ effort: "none" \},/.test(wrapper),
   );
 }
 

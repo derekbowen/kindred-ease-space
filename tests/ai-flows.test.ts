@@ -82,10 +82,10 @@ function ranOnce(label: string, route: keyof typeof AI_ROUTE_LIMITS, source: str
   t(`${label}: ${FULL_ORDER}`, backend.spendOrder() === FULL_ORDER, backend.spendOrder());
   const h = hold();
   t(
-    `${label}: the hold is route ${route}, source ${source}, gpt-5-nano, the route's output limit, this user`,
+    `${label}: the hold is route ${route}, source ${source}, gpt-6-luna, the route's output limit, this user`,
     h?._feature === route &&
       h?._source === source &&
-      h?._model === "gpt-5-nano" &&
+      h?._model === "gpt-6-luna" &&
       h?._max_output_tokens === AI_ROUTE_LIMITS[route].maxOutputTokens &&
       h?._user_id === USER &&
       h?._workspace_id === WS,
@@ -97,13 +97,13 @@ function ranOnce(label: string, route: keyof typeof AI_ROUTE_LIMITS, source: str
   );
   const s = sent();
   t(
-    `${label}: one request to the Responses API with the same model and limit, store off, minimal reasoning`,
+    `${label}: one request to the Responses API with the same model and limit, store off, no reasoning`,
     backend.providerHits().length === 1 &&
       backend.providerHits()[0]!.name === "/v1/responses" &&
-      s?.model === "gpt-5-nano" &&
+      s?.model === "gpt-6-luna" &&
       s?.max_output_tokens === AI_ROUTE_LIMITS[route].maxOutputTokens &&
       s?.store === false &&
-      s?.reasoning?.effort === "minimal" &&
+      s?.reasoning?.effort === "none" &&
       !("temperature" in (s ?? {})),
     JSON.stringify({ ...s, instructions: undefined, input: undefined }),
   );
@@ -564,7 +564,7 @@ try {
     );
     t(
       "the hold is page generation, standard model, source coach_city_page",
-      hold()?._feature === "page_generation" && hold()?._model === "gpt-5-nano" && hold()?._source === "coach_city_page",
+      hold()?._feature === "page_generation" && hold()?._model === "gpt-6-luna" && hold()?._source === "coach_city_page",
       JSON.stringify(hold()),
     );
   }
@@ -620,7 +620,7 @@ try {
       );
       t(
         "slot → hold → marks → provider → settle; page generation, standard model, source opportunity",
-        backend.spendOrder() === FULL_ORDER && hold()?._feature === "page_generation" && hold()?._model === "gpt-5-nano" && hold()?._source === "opportunity",
+        backend.spendOrder() === FULL_ORDER && hold()?._feature === "page_generation" && hold()?._model === "gpt-6-luna" && hold()?._source === "opportunity",
         backend.spendOrder() + " " + JSON.stringify(hold()),
       );
       t(
@@ -695,8 +695,8 @@ try {
   console.log("\n=== the action input is strict ===");
   const base = { workspaceId: WS };
   for (const [label, body] of [
-    ["a model at the top level", { ...base, actionType: "fix_thin_page", payload: { page_id: PAGE_ID }, model: "gpt-5-mini" }],
-    ["a model inside the payload", { ...base, actionType: "fix_thin_page", payload: { page_id: PAGE_ID, model: "gpt-5-mini" } }],
+    ["a model at the top level", { ...base, actionType: "fix_thin_page", payload: { page_id: PAGE_ID }, model: "gpt-6.1-terra" }],
+    ["a model inside the payload", { ...base, actionType: "fix_thin_page", payload: { page_id: PAGE_ID, model: "gpt-6.1-terra" } }],
     ["max_output_tokens", { ...base, actionType: "add_internal_links", payload: { page_id: PAGE_ID }, max_output_tokens: 99_999 }],
     ["a quality tier (actions have none)", { ...base, actionType: "add_meta", payload: { page_ids: [PAGE_ID] }, quality: "premium" }],
     ["temperature inside a city payload", { ...base, actionType: "create_city_page", payload: { city: "Austin", temperature: 2 } }],
