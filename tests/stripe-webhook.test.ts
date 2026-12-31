@@ -401,9 +401,15 @@ reset();
 console.log("\n=== resubscribed: a late event for the OLD subscription changes nothing ===");
 // The owner canceled sub_1 and resubscribed (sub_2, active). Stripe retries
 // or a dashboard resend then delivers sub_1's end again: the workspace keeps
-// the new subscription's status and its pages stay online.
+// the new subscription's status and its pages stay online. Stripe is asked
+// whether sub_2 really still pays, so a stale row of ours cannot decide it.
+const sub2 = subEvent("x", "active", { id: "sub_2" }).data.object;
+const onlyKeepsSub2 = () =>
+  calls("workspaces", "update").every((c) => c.payload?.subscription_status === "active") &&
+  !calls("tenant_pages", "update").some((c) => c.payload?.status === "billing_suspended");
 reset();
 g.__sbResponses["subscriptions.select"] = [{ data: [{ stripe_subscription_id: "sub_2" }] }];
+g.__stripeStubs["subscriptions.retrieve"] = async () => sub2;
 {
   const r = await deliver(
     subEvent("evt_old_deleted", "canceled", {}, "customer.subscription.deleted"),
@@ -429,8 +435,8 @@ g.__sbResponses["subscriptions.select"] = [{ data: [{ stripe_subscription_id: "s
       calls("subscriptions", "update").some((c) => c.payload?.status === "canceled"),
   );
   t(
-    "…but the workspace status is not touched and no page is suspended",
-    calls("workspaces", "update").length === 0 && calls("tenant_pages", "update").length === 0,
+    "…but the workspace keeps the new subscription's status and no page is suspended",
+    onlyKeepsSub2(),
   );
   t(
     "…and the skip is audited with the current subscription",
@@ -443,7 +449,8 @@ g.__sbResponses["subscriptions.select"] = [{ data: [{ stripe_subscription_id: "s
   );
 }
 reset();
-g.__stripeStubs["subscriptions.retrieve"] = async () => subEvent("x", "canceled").data.object;
+g.__stripeStubs["subscriptions.retrieve"] = async (id) =>
+  id === "sub_2" ? sub2 : subEvent("x", "canceled").data.object;
 g.__sbResponses["subscriptions.select"] = [{ data: [{ stripe_subscription_id: "sub_2" }] }];
 {
   const r = await deliver(subEvent("evt_old_updated", "canceled"));
@@ -452,11 +459,7 @@ g.__sbResponses["subscriptions.select"] = [{ data: [{ stripe_subscription_id: "s
     r.status === 200 &&
       calls("subscriptions", "upsert").some((c) => c.payload?.status === "canceled"),
   );
-  t(
-    "…the workspace keeps the new subscription's status and pages stay online",
-    calls("workspaces", "update").length === 0 &&
-      !calls("tenant_pages", "update").some((c) => c.payload?.status === "billing_suspended"),
-  );
+  t("…the workspace keeps the new subscription's status and pages stay online", onlyKeepsSub2());
 }
 reset();
 g.__sbResponses["subscriptions.select"] = [{ error: { code: "XX000", message: "down" } }];
@@ -553,7 +556,13 @@ reset();
 g.__stripeStubs["subscriptions.retrieve"] = async () => subEvent("x", "active").data.object;
 g.__sbResponses["subscriptions.upsert"] = [{ error: { code: "XX000", message: "boom" } }];
 {
-  // upsert errors are not thrown by supabase-js; force a throw via a stub that rejects
+  // supabase-js returns a failed write instead of throwing it; the handler must
+  // notice, or Stripe is told a payment was handled when nothing was saved.
+  const r = await deliver(subEvent("evt_upsert_failed", "active"));
+  t("a failed subscription write -> 500 so Stripe retries", r.status === 500, String(r.status));
+}
+reset();
+{
   g.__stripeStubs["subscriptions.retrieve"] = async () => {
     throw new Error("stripe down");
   };
